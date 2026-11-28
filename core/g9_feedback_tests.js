@@ -2243,7 +2243,14 @@ async function fiyatKontrolTuruDavranisi() {
   const onerili = App.computePricingCalendar({ key: 'SEYIR', property: { id: P, basePrice: 13000, floor: 8000 } }, BUGUN, null).suggestions.days.map(d => d.price);
   App.setPricingProperty(P);
   const kartlar = el('pricingManagerContainer').innerHTML;
-  check(/Son rakip ₺14\.000 \([\d.]+\) · öneri %\d+ (düşük|yüksek)|Son rakip ₺14\.000 \([\d.]+\) · öneri aynı/.test(kartlar) && /Son rakip ₺9\.000/.test(kartlar),
+  // Takvim bu ayin kalan gunlerini cizer; ay sonunda (or. 29-30 Kasim Pazar-Pazartesi)
+  // hafta sonu gecesi kalmayabilir. Hafta sonu beklentisi yalniz o gun ekrandaysa aranir.
+  const ayKalanHaftaSonu = (() => {
+    const [y, m, g] = BUGUN.split('-').map(Number);
+    for (let d = g; d <= new Date(Date.UTC(y, m, 0)).getUTCDate(); d++) if ([5, 6].includes(new Date(Date.UTC(y, m - 1, d)).getUTCDay())) return true;
+    return false;
+  })();
+  check((!ayKalanHaftaSonu || /Son rakip ₺14\.000 \([\d.]+\) · öneri %\d+ (düşük|yüksek)|Son rakip ₺14\.000 \([\d.]+\) · öneri aynı/.test(kartlar)) && /Son rakip ₺9\.000 \([\d.]+\) · öneri (%\d+ (düşük|yüksek)|aynı)/.test(kartlar),
     'L-260a Gun karti gunun turune gore rakip fiyatini, tarihini ve farki yazar', kartlar.slice(0, 500));
   check(JSON.stringify(onerisiz) === JSON.stringify(onerili),
     'L-260b Rakip arastirmasi onerilen fiyati degistirmez (kullanici karari)');

@@ -261,6 +261,9 @@
         if (olay && olay.type === 'submit' && olay.preventDefault) olay.preventDefault();
         return false;
       }
+      // Veri degistirebilecek her eylem turetilmis hesap onbellegini bosaltir
+      // (app.js withRenderPass); yalniz sekme gecisi veriyi degistirmez.
+      if (a.ad !== 'switchTab' && typeof kok.bumpDerivedDataEpoch === 'function') kok.bumpDerivedDataEpoch();
       try {
         fn.apply(undefined, a.argumanlar.map(x => argumanDegeri(x, oge, olay)));
       } catch (hata) {

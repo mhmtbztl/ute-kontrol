@@ -666,6 +666,17 @@ ağ isteği 60 → 0 (giriş sayfası hariç). localhost ve `?ci-browser=1`'de k
 damgalama mantığı değişirse artırın. **Acil kapatma:** `sw.js` başındaki yorumdaki gövdeyi
 yayınlayın (önbellekleri siler, kaydı kaldırır). Ağı `core/service_worker_tests.js`.
 
+**Giriş hızı 3. aşama (kullanıcı 28.11.2026: "girişte aşırı kasıyor").** Ölçüm (12 mülk, 2.500 rezervasyon,
+4x CPU): Bugün çizimi 1,2 sn → ~0,35 sn. Nedenler: fiyat motoru her gün için mülkün **tüm** geçmiş rezervasyonlarını
+tarıyordu (şimdi yalnız ufka değenler, gün durumu bir kez; sonuç birebir aynı) ve her ekranın görev bölümü boş gece
+için 12 aylık takvimi mülk başına baştan hesaplıyordu. `renderAll`/`switchTab` **çizim penceresinde** (`withRenderPass`)
+çalışır: fiyat takvimi, boş geceler ve hazırlık temizlikleri bir kez hesaplanır ve veri değişmedikçe sekme geçişinde
+yeniden kullanılır. Önbellek her `renderAll`, yeni `appData`, imzadaki defter değişimi ve `switchTab` dışındaki her
+`LexbnbActions` eylemiyle boşalır; çizim dışında (kayıt, testler) yoktur. Pahalı yeni bir türetilmiş hesap eklerken
+aynı `renderPassMemo` kalıbını kullanın; veri yazan akış `renderAll` ya da `loadTenantAppData` çağırmalıdır.
+Ağ: davet, üyelik ve kişinin izin satırları aynı anda istenir (4 ardışık adım → 2; davet kabul edilirse üyelik yeniden
+okunur), Supabase `preconnect`. Ağı `core/login_speed_tests.js`.
+
 **Yedek (L-42, K-01):** `npm run backup` — haftalık, Pro plana geçene kadar.
 Hedef deponun DIŞINDA (`Masaüstülexbnb-yedekler`); geri yükleme `npm run restore`.
 Yedek geri yüklenebilir olduğu için yedektir: canlı tur (`backup_restore_live_tests`)

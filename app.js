@@ -4615,6 +4615,8 @@ function applyGlobalFilterScope(tabId) {
 }
 
 function switchTab(tabId) {
+  // Sekme cizimi tek cizim penceresinde yapilir (bkz. withRenderPass).
+  if (!renderPassMemo && typeof document !== 'undefined') return withRenderPass(() => switchTab(tabId));
   if (tabId === 'analytics' && !canReadSalesRole(activeTenant?.role)) {
     if (typeof showToast === 'function') showToast('Analiz satış verisini okuyabilen rollere açıktır.', 'error');
     return false;
@@ -4957,7 +4959,12 @@ function getPropertySalesReadiness(villaKey) {
 
 // Hazirlik motoru temizligi Operasyon ile ayni normallestirilmis modelden okur (L-183).
 function readinessCleaningTasks() {
-  return (appData?.cleaningTasks || []).map(task => normalizeCleaningTask(task, appData?.villas || {}));
+  // Mulk basina cagrilir; ayni cizimde tum temizlikler bir kez normallestirilir.
+  const memo = typeof renderPassMemo !== 'undefined' ? renderPassMemo : null;
+  if (memo && memo.has('readinessCleaningTasks')) return memo.get('readinessCleaningTasks');
+  const result = (appData?.cleaningTasks || []).map(task => normalizeCleaningTask(task, appData?.villas || {}));
+  if (memo) memo.set('readinessCleaningTasks', result);
+  return result;
 }
 
 // -------------------------------------------------------------
@@ -5403,10 +5410,40 @@ function getActiveRenderPlan(activeTabId) {
   return (ACTIVE_RENDER_PLANS[activeTabId] || []).slice();
 }
 
+// Cizim penceresi (giris hizi, 28.11.2026): pahali turetilmis hesaplar (fiyat
+// takvimi, bos geceler, hazirlik icin temizlikler) cizim icinde bir kez yapilir.
+// Sonuc, veri degismedikce sonraki sekme gecislerinde de kullanilir: her
+// renderAll, her veri yuklemesi (yeni appData), her kullanici eylemi
+// (LexbnbActions; yalniz switchTab haric) ve imzadaki defterlerden birinin
+// degismesi onbellegi bosaltir. Cizim disinda (kayit, testler) onbellek yoktur.
+var renderPassMemo = null;
+var derivedDataEpoch = 0;
+var derivedMemo = null;
+function bumpDerivedDataEpoch() { derivedDataEpoch++; }
+if (typeof window !== 'undefined') window.bumpDerivedDataEpoch = bumpDerivedDataEpoch;
+function derivedDataSignature() {
+  const d = (typeof appData !== 'undefined' && appData) || {};
+  const len = list => (Array.isArray(list) ? list.length : -1);
+  return [derivedDataEpoch, d, d.villas, d.bookings, len(d.bookings), d.cleaningTasks, len(d.cleaningTasks),
+    d.maintenanceTickets, len(d.maintenanceTickets), d.maintenance, len(d.maintenance), d.tenantSettings,
+    d.propertyPricingRules, d.targets, len(d.targets), d.propertyClosures, activeTenant && activeTenant.role, getTodayStr()];
+}
+function withRenderPass(fn) {
+  if (renderPassMemo) return fn();
+  const sig = derivedDataSignature();
+  if (!derivedMemo || derivedMemo.sig.some((value, i) => value !== sig[i])) derivedMemo = { sig, map: new Map() };
+  renderPassMemo = derivedMemo.map;
+  try { return fn(); } finally { renderPassMemo = null; }
+}
+
 // Master render updates only the visible surface. Previously every mutation
 // rebuilt every hidden table and dashboard, so one booking rendered 20+ views.
 function renderAll() {
   if (typeof document === 'undefined') return;
+  if (!renderPassMemo) {
+    bumpDerivedDataEpoch();
+    return withRenderPass(renderAll);
+  }
   refreshPortfolioCountLabels();
   refreshPeriodSelectors();
   updateStepperLabels();
@@ -9642,8 +9679,19 @@ function canManageOperationsRole(role = activeTenant?.role) {
 
 // Aktif kullanicinin kendi izin kayitlari. Goc (phase107) uygulanmadan tablo
 // yoktur: rol varsayilani gecerlidir, ekran ayakta kalir.
+// Giriste kisinin tum isletmelerdeki izin satirlari uyelikle birlikte okunur;
+// ilk veri yuklemesi onu kullanir, ayni satirlari ikinci kez istemez.
+var prefetchedMemberPermissions = null;
+
 async function loadActiveMemberPermissions(tenantId) {
   if (!activeTenant || !isCloudTenant(tenantId) || !activeSaaSUser?.id) return {};
+  const prefetched = prefetchedMemberPermissions;
+  prefetchedMemberPermissions = null;
+  if (prefetched && prefetched.userId === activeSaaSUser.id && Date.now() - prefetched.at < 60000) {
+    activeTenant.permissions = getPermissionMatrix().overridesFromRows(prefetched.rows.filter(row => row.tenant_id === tenantId));
+    applyRoleNavigationVisibility();
+    return activeTenant.permissions;
+  }
   try {
     const { data, error } = await supabaseClient.from('tenant_member_permissions')
       .select('permission, granted').eq('tenant_id', tenantId).eq('user_id', activeSaaSUser.id);
@@ -15179,6 +15227,14 @@ function collectMarketingFacts() {
 // 1. 🛑 TAKVİMDEKİ "YETİM GECELER" (GAP NIGHTS) MOTORU
 // -------------------------------------------------------------
 function detectGapNights() {
+  const memo = typeof renderPassMemo !== 'undefined' ? renderPassMemo : null;
+  if (memo && memo.has('gapNights')) return memo.get('gapNights').slice();
+  const result = detectGapNightsNow();
+  if (memo) memo.set('gapNights', result);
+  return result.slice();
+}
+
+function detectGapNightsNow() {
   // Bos gece TEK tanimdir: fiyat takviminin bos gece kurali (L-308). Burada
   // bir zamanlar ayri bir tanim vardi (1-4 gece, sabit %20, ozel gun ve taban
   // yok); Bugun'un gelir firsati ve misafire giden "Durum/Hikaye" metni
@@ -15726,27 +15782,46 @@ async function handleAuthenticatedSession(u) {
   };
 
   // 0. Bu adrese gonderilmis bekleyen davetleri uyelige cevir.
-  //    Uyelikler asagida okunacagi icin bundan ONCE calismali, aksi halde
+  //    Davet kabul edildiyse uyelik davetten SONRA yeniden okunur, aksi halde
   //    davet edilen kullanici ilk girisinde isletmeyi goremez.
   //    Hata olursa giris akisini KESME - davet ikincil bir yoldur.
-  try {
-    const { data: accepted, error: acceptErr } = await supabaseClient.rpc('accept_pending_invitations');
-    if (acceptErr) {
-      console.warn('Bekleyen davetler kontrol edilemedi:', acceptErr.message);
-    } else if (accepted && accepted.joined > 0) {
-      console.log(`✉️ ${accepted.joined} davet kabul edildi.`);
-      window.LEXBNB_JUST_JOINED = accepted.joined;
-    }
-  } catch (e) {
-    console.warn('Bekleyen davet kontrolu atlandi:', e);
-  }
-
-  // 1. Kullanıcının üye olduğu TÜM tenant'ları PostgreSQL'den çek (Source of Truth)
-  const { data: members, error: memErr } = await supabaseClient
+  //
+  //    Giris hizi (28.11.2026): davet, uyelik ve kisinin izin satirlari AYNI
+  //    ANDA istenir (eskiden uc ardisik bekleme vardi). Davet gercekten kabul
+  //    edildiyse (nadir) uyelik ve izinler yeniden okunur; sonuc eskisiyle ayni.
+  const readMemberships = () => Promise.resolve().then(() => supabaseClient
     .from('tenant_members')
     .select('tenant_id, role, tenants(id, name, slug, plan)')
     .eq('user_id', u.id)
-    .order('created_at', { ascending: true });
+    .order('created_at', { ascending: true }));
+  const readOwnPermissions = () => Promise.resolve()
+    .then(() => supabaseClient.from('tenant_member_permissions').select('tenant_id, permission, granted').eq('user_id', u.id))
+    .then(r => (r && !r.error && Array.isArray(r.data) ? r.data : null), () => null);
+  const invitationPromise = Promise.resolve()
+    .then(() => supabaseClient.rpc('accept_pending_invitations'))
+    .catch(e => ({ data: null, error: null, skipped: e }));
+  let membersPromise = readMemberships();
+  let permissionsPromise = readOwnPermissions();
+  let joinedNow = 0;
+  const invitation = (await invitationPromise) || {};
+  if (invitation.skipped) {
+    console.warn('Bekleyen davet kontrolu atlandi:', invitation.skipped);
+  } else if (invitation.error) {
+    console.warn('Bekleyen davetler kontrol edilemedi:', invitation.error.message);
+  } else if (invitation.data && invitation.data.joined > 0) {
+    joinedNow = invitation.data.joined;
+    console.log(`✉️ ${joinedNow} davet kabul edildi.`);
+    window.LEXBNB_JUST_JOINED = joinedNow;
+  }
+  if (joinedNow > 0) {
+    membersPromise.catch(() => {});
+    membersPromise = readMemberships();
+    permissionsPromise = readOwnPermissions();
+  }
+
+  // 1. Kullanıcının üye olduğu TÜM tenant'ları PostgreSQL'den çek (Source of Truth)
+  const [{ data: members, error: memErr }, ownPermissionRows] = await Promise.all([membersPromise, permissionsPromise]);
+  prefetchedMemberPermissions = ownPermissionRows ? { userId: u.id, rows: ownPermissionRows, at: Date.now() } : null;
 
   // Uyelik OKUNAMADIYSA (ag, RLS, zaman asimi) kullanicinin isletmesi yok
   // DEGILDIR. Eskiden hata okunmuyor, bos liste "henuz isletme yok" sayiliyor
@@ -23291,6 +23366,19 @@ function askPricingChatGpt() {
 // occupancyTarget verilmezse (undefined) Hedefleri Yonet'teki aylik doluluk hedefi
 // kullanilir; acikca null "hedef yok" demektir.
 function computePricingCalendar(entry, today = getTodayStr(), occupancyTarget = undefined, rulesTransform = null) {
+  // Ayni cizimde (renderAll / switchTab) takvim mulk basina bir kez hesaplanir;
+  // Bugun, ekran gorevleri ve bos gece tespiti ayni sonucu paylasir. Cizim
+  // disinda (kayit, testler) onbellek yoktur.
+  const memo = typeof renderPassMemo !== 'undefined' ? renderPassMemo : null;
+  const memoKey = memo && occupancyTarget === undefined && !rulesTransform
+    ? `pricingCalendar|${entry?.property?.id}|${entry?.key}|${today}` : null;
+  if (memoKey && memo.has(memoKey)) return memo.get(memoKey);
+  const result = computePricingCalendarNow(entry, today, occupancyTarget, rulesTransform);
+  if (memoKey) memo.set(memoKey, result);
+  return result;
+}
+
+function computePricingCalendarNow(entry, today, occupancyTarget, rulesTransform) {
   const horizon = pricingHorizon(today);
   const target = occupancyTarget === undefined ? pricingOccupancyTargets(entry.property.id, horizon.months) : occupancyTarget;
   const blocks = pricingMaintenanceBlocks(entry.property, today);
