@@ -82,10 +82,15 @@
     );
   }
 
+  // Mulk kimlikleri mulk basina bir kez kurulur (giris hizi, 28.11.2026): her
+  // temizlik kaydi icin dizi kurmak buyuk portfoyde Bugun'u yavaslatiyordu.
+  function propertyMatcher(property) {
+    const ids = new Set([property?.id, property?.dbId, property?.key, property?.slug].filter(Boolean).map(String));
+    return record => [record?.property_id, record?.propertyId, record?.villa].some(id => !!id && ids.has(String(id)));
+  }
+
   function matchesProperty(ticket, property) {
-    const ids = [property?.id, property?.dbId, property?.key, property?.slug].filter(Boolean).map(String);
-    const ticketIds = [ticket?.property_id, ticket?.propertyId, ticket?.villa].filter(Boolean).map(String);
-    return ticketIds.some(id => ids.includes(id));
+    return propertyMatcher(property)(ticket);
   }
 
   function isBlockingTicket(ticket) {
@@ -119,8 +124,9 @@
 
   function buildPropertyReadiness(property, options) {
     const opts = options || {};
+    const ofProperty = propertyMatcher(property);
     const openTickets = (opts.maintenanceTickets || [])
-      .filter(ticket => isOpenTicket(ticket) && matchesProperty(ticket, property));
+      .filter(ticket => isOpenTicket(ticket) && ofProperty(ticket));
     const manualStatus = normalizeStatus(opts.overrideStatus);
 
     // Temizlik durumu kendiliginden yansir (L-183, kullanici M13): bugun ya da
@@ -135,7 +141,7 @@
       .map(ticket => ({ ticket, range: ticketDowntimeRange(ticket) }))
       .filter(item => item.range && item.range.start > today)
       .sort((a, b) => a.range.start.localeCompare(b.range.start)) : [];
-    const propertyTasks = (opts.cleaningTasks || []).filter(task => task && matchesProperty(task, property));
+    const propertyTasks = (opts.cleaningTasks || []).filter(task => task && ofProperty(task));
     const taskDate = task => String(task.date || task.task_date || '').slice(0, 10);
     const taskStatus = task => String(task.status || '').toUpperCase();
     const pendingCleaning = today ? propertyTasks

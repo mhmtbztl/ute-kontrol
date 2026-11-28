@@ -51,9 +51,31 @@
     const todayMs = parse(o.today), days = Number.isInteger(o.days) && o.days > 0 ? o.days : 30;
     if (!Number.isFinite(todayMs)) return { days: [], next30: { soldNights: 0, sellableNights: 0, occupancy: null }, warnings: [{ code: 'TODAY_INVALID', text: 'Bugün tarihi geçerli değil' }], rules };
     const dates = Array.from({ length: days }, (_, i) => iso(todayMs + i * DAY));
-    const bookings = (o.bookings || []).filter(b => sameProperty(b, property));
-    const blocks = (o.blocks || []).filter(b => sameProperty(b, property));
-    const statusForDate = date => bookings.some(b => bookedOn(b, date)) ? 'BOOKED' : blocks.some(b => blockedOn(b, date)) ? 'BLOCKED' : 'OPEN';
+    // Giris hizi (28.11.2026): her gun icin mulkun TUM gecmis rezervasyonlari
+    // taraniyordu (12 ay x yillarin kaydi); Bugun ekrani bunu mulk basina iki kez
+    // yapiyordu. Yalniz ufka (bir gun payla) degen kayitlar kalir ve gunun durumu
+    // bir kez hesaplanir. Sonuc birebir aynidir: elenen kayit ufuktaki hicbir
+    // gune bookedOn/blockedOn dogru veremez.
+    const lo = iso(todayMs - DAY), hi = iso(todayMs + days * DAY);
+    const bookings = (o.bookings || []).filter(b => {
+      if (!sameProperty(b, property)) return false;
+      const start = b && (b.checkIn || b.check_in), end = b && (b.checkOut || b.check_out);
+      return !(typeof start === 'string' && typeof end === 'string') || (start <= hi && end > lo);
+    });
+    const blocks = (o.blocks || []).filter(b => {
+      if (!sameProperty(b, property)) return false;
+      const start = b && (b.start || b.startDate || b.start_date), end = b && (b.end || b.endDate || b.end_date);
+      return !(typeof start === 'string' && typeof end === 'string') || (start <= hi && end >= lo);
+    });
+    const statusCache = new Map();
+    const statusForDate = date => {
+      let value = statusCache.get(date);
+      if (value === undefined) {
+        value = bookings.some(b => bookedOn(b, date)) ? 'BOOKED' : blocks.some(b => blockedOn(b, date)) ? 'BLOCKED' : 'OPEN';
+        statusCache.set(date, value);
+      }
+      return value;
+    };
     const status = Object.fromEntries(dates.map(date => [date, statusForDate(date)]));
     const soldNights = dates.filter(date => status[date] === 'BOOKED').length;
     const sellableNights = dates.filter(date => status[date] !== 'BLOCKED').length;
@@ -98,8 +120,8 @@
       const start = i;
       while (i < dates.length && status[dates[i]] === 'OPEN') i++;
       const length = i - start;
-      const before = iso(parse(dates[start]) - DAY);
-      const after = iso(parse(dates[i - 1]) + DAY);
+      const before = start > 0 ? dates[start - 1] : lo;
+      const after = i < dates.length ? dates[i] : hi;
       if (length <= rules.gapNight.maxGap && statusForDate(before) === 'BOOKED' && statusForDate(after) === 'BOOKED') {
         for (let j = start; j < i; j++) gapDates.add(dates[j]);
       }
@@ -108,11 +130,12 @@
     const floorPrice = missing(property.floorPrice) ? null : Number(property.floorPrice);
     const rounding = Number(o.rounding) > 0 ? Number(o.rounding) : 50;
     let nonPositive = false;
-    const resultDays = dates.map(date => {
+    const firstDow = new Date(todayMs).getUTCDay();
+    const resultDays = dates.map((date, index) => {
       const rowStatus = status[date];
       if (rowStatus !== 'OPEN' || basePrice === null) return { date, status: rowStatus, price: null, basePrice, floorApplied: false, reasons: [] };
       const calendar = [];
-      if (rules.weekend.enabled && rules.weekend.nights.includes(dayOfWeek(date))) calendar.push({ code: 'WEEKEND', pct: Number(rules.weekend.pct), text: 'hafta sonu' });
+      if (rules.weekend.enabled && rules.weekend.nights.includes((firstDow + index) % 7)) calendar.push({ code: 'WEEKEND', pct: Number(rules.weekend.pct), text: 'hafta sonu' });
       const special = specialMap.get(date);
       if (special && !missing(special.pct)) calendar.push({ code: 'SPECIAL_DAY', pct: Number(special.pct), text: 'özel gün', label: special.name || null });
       else if (special && rules.specialDay.enabled) calendar.push({ code: 'SPECIAL_DAY', pct: Number(rules.specialDay.pct), text: 'özel gün', label: special.name || null });
@@ -124,7 +147,7 @@
       const monthTarget = targetOf(date);
       if (rules.demand.enabled && monthTarget !== null && monthOcc !== null && monthOcc >= monthTarget) reasons.push({ code: 'DEMAND', pct: Number(rules.demand.pct), text: 'hedef doluluğa ulaşıldı', occupancy: monthOcc, target: monthTarget });
       const discounts = [];
-      const daysAway = Math.round((parse(date) - todayMs) / DAY);
+      const daysAway = index;
       if (rules.lastMinute.enabled && daysAway <= Number(rules.lastMinute.withinDays)) discounts.push({ code: 'LAST_MINUTE', pct: Number(rules.lastMinute.pct), text: 'son dakika' });
       if (rules.gapNight.enabled && gapDates.has(date)) discounts.push({ code: 'GAP_NIGHT', pct: Number(rules.gapNight.pct), text: 'boş gece aralığı' });
       const discount = discounts.sort((a, b) => a.pct - b.pct)[0];

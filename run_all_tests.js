@@ -377,7 +377,9 @@ const allTestFiles = [
   // Fiyat listesi (Otomasyon #2, 22.11.2026)
   'pricing_list_tests.js',
   'pricing_plan_tests.js',
-  'rival_scan_import_tests.js'
+  'rival_scan_import_tests.js',
+  // Giris hizi 3. asama (28.11.2026): fiyat motoru, ag zinciri, cizim onbellegi
+  'login_speed_tests.js'
 ];
 
 const testEnv = require('./core/test_env.js');
