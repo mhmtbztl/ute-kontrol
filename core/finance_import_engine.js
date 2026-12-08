@@ -389,15 +389,39 @@ function mevcutDeger(ham, mevcutlar) {
   return mevcutlar.find(x => degerAnahtari(x) === k) || null;
 }
 
-/** Mulk adi/slug/id -> mulk kimligi. Eslesme buyuk-kucuk harf duyarsizdir. */
+/**
+ * Mulk adi/slug/id -> mulk kimligi. Eslesme buyuk-kucuk harf duyarsizdir.
+ *
+ * Turkce buyuk "İ" tuzagi (kullanici 08.12.2026): mulk adi "ŞİRİN" iken
+ * dosyadaki "Şirin" eslesmiyordu, cunku 'İ'.toLowerCase() 'i' degil
+ * 'i' + U+0307 olur. Once birebir (kucuk harf) anahtar denenir; tutmazsa
+ * harf/aksan duyarsiz anahtar (degerAnahtari: ŞİRİN = Şirin = SIRIN). Iki
+ * mulk ayni duyarsiz anahtara dusuyorsa o anahtar tahmin edilmez, eslesmez.
+ */
+const GEVSEK_ONEK = '\u0000g:';
 function buildPropertyIndex(properties = []) {
   const idx = {};
+  const gevsek = {};
   properties.forEach(p => {
     if (!p) return;
-    const ekle = (k) => { if (k) idx[String(k).toLowerCase().trim()] = p; };
-    ekle(p.id); ekle(p.slug); ekle(p.name); ekle(p.key);
+    [p.id, p.slug, p.name, p.key].forEach(k => {
+      if (!k) return;
+      idx[String(k).toLowerCase().trim()] = p;
+      const g = degerAnahtari(k);
+      if (!g) return;
+      if (!(g in gevsek)) gevsek[g] = p;
+      else if (gevsek[g] !== p) gevsek[g] = null; // belirsiz: iki farkli mulk
+    });
   });
+  Object.keys(gevsek).forEach(g => { if (gevsek[g]) idx[GEVSEK_ONEK + g] = gevsek[g]; });
   return idx;
+}
+
+/** Dosyadaki mulk yazimi -> mulk; once birebir, sonra harf duyarsiz. */
+function findProperty(idx, ham) {
+  const s = String(ham == null ? '' : ham).trim();
+  if (!s) return null;
+  return idx[s.toLowerCase()] || idx[GEVSEK_ONEK + degerAnahtari(s)] || null;
 }
 
 // -----------------------------------------------------------------------------
@@ -455,7 +479,7 @@ function validateExpenseRows(rawRows = [], columnMap = {}, context = {}) {
     const mulkHam = String(raw[columnMap.property] || '').trim();
     const portfoyMu = !mulkHam || ['all', 'genel', 'portföy', 'portfoy', 'tümü', 'tumu', '-'].includes(mulkHam.toLowerCase());
     if (!portfoyMu) {
-      mulk = mulkIdx[mulkHam.toLowerCase()] || null;
+      mulk = findProperty(mulkIdx, mulkHam);
       if (!mulk) satirHata.push(`Mülk bulunamadı: "${mulkHam}". İşletmenizdeki mülk adıyla birebir yazın veya boş bırakın (tüm portföy).`);
     }
 
@@ -528,7 +552,7 @@ function validateBookingRows(rawRows = [], columnMap = {}, context = {}) {
     } else if (!mulkVar) {
       satirHata.push('İşletmenizde kayıtlı mülk yok. Önce mülklerinizi ekleyin.');
     } else {
-      mulk = mulkIdx[mulkHam.toLowerCase()] || null;
+      mulk = findProperty(mulkIdx, mulkHam);
       if (!mulk) satirHata.push(`Mülk bulunamadı: "${mulkHam}". İşletmenizdeki mülk adıyla birebir yazın.`);
     }
 
@@ -779,7 +803,7 @@ function validateCleaningRows(rawRows = [], columnMap = {}, context = {}) {
     const mulkHam = String(raw[columnMap.property] || '').trim();
     if (!mulkHam) satirHata.push('Villa/mülk boş. Temizlik bir mülke ait olmalıdır.');
     else {
-      mulk = mulkIdx[mulkHam.toLowerCase()] || null;
+      mulk = findProperty(mulkIdx, mulkHam);
       if (!mulk) satirHata.push(`Mülk bulunamadı: "${mulkHam}". GEÇERLİ DEĞERLER sayfasındaki mülk kodunu ya da adını yazın.`);
     }
 
@@ -1028,6 +1052,7 @@ const FinanceImportEngine = {
   nightsBetween,
   autoDetectColumnMap,
   buildPropertyIndex,
+  findProperty,
   resolveExpenseCategory,
   resolveChannel,
   GIDER_KATEGORILERI,

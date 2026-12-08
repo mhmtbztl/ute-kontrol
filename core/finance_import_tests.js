@@ -7,7 +7,10 @@ const {
   computeHash,
   parseCSV,
   autoDetectColumnMap,
-  validateImportRows
+  validateImportRows,
+  validateBookingRows,
+  buildPropertyIndex,
+  findProperty
 } = require('./finance_import_engine');
 
 console.log('=============================================================================');
@@ -147,6 +150,31 @@ runTest('6. Duplicate Rows vs Re-upload: Allows legitimate separate transactions
 
   assert.strictEqual(report.validCount, 3, 'All 3 rows have valid data');
   assert.strictEqual(report.duplicateCount, 1, 'Exactly 1 row is flagged as potential duplicate');
+});
+
+// -------------------------------------------------------------
+// TEST 7: Turkce buyuk "İ" (kullanici 08.12.2026): sistemdeki "ŞİRİN"
+// dosyadaki "Şirin" ile eslesmiyordu ('İ'.toLowerCase() = 'i' + U+0307).
+// -------------------------------------------------------------
+runTest('7. Mülk eşleşmesi: Türkçe büyük İ ve harf farkı aynı mülkü bulur, belirsizlik tahmin edilmez', () => {
+  const props = [{ id: 'p1', name: 'ŞİRİN', key: 'SIRIN' }, { id: 'p2', name: 'Doğuş', key: 'DOGUS' }];
+  const idx = buildPropertyIndex(props);
+  for (const yazim of ['Şirin', 'ŞİRİN', 'şirin', 'SIRIN', 'Sirin']) {
+    const m = findProperty(idx, yazim);
+    assert.strictEqual(m && m.id, 'p1', yazim + ' ŞİRİN olmalı');
+  }
+  assert.strictEqual(findProperty(idx, 'DOĞUŞ').id, 'p2');
+  assert.strictEqual(findProperty(idx, 'Zirve'), null);
+  // Iki mulk ayni gevsek anahtara dusuyorsa: birebir yazim calisir, gevsek tahmin yok.
+  const ikiz = buildPropertyIndex([{ id: 'a', name: 'Çam' }, { id: 'b', name: 'Cam' }]);
+  assert.strictEqual(findProperty(ikiz, 'ÇAM').id, 'a');
+  assert.strictEqual(findProperty(ikiz, 'cam').id, 'b');
+  assert.strictEqual(findProperty(ikiz, 'ÇÂM'), null, 'belirsiz gevşek eşleşme tahmin edilmez');
+
+  const rapor = validateBookingRows([{ v: 'Şirin', g: 'TOPLU AKTARIM — Ağustos 2026', i: '2026-08-01', o: '2026-08-05', b: '1000', p: '1' }],
+    { property: 'v', guest: 'g', checkIn: 'i', checkOut: 'o', gross: 'b', pax: 'p' }, { properties: props });
+  assert.strictEqual(rapor.invalidCount, 0, JSON.stringify(rapor.errors));
+  assert.strictEqual(rapor.validCount, 1);
 });
 
 console.log(`\n=============================================================================`);

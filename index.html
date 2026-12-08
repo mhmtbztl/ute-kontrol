@@ -17,7 +17,7 @@
   <meta http-equiv="Expires" content="0">
   <!-- Gece/Gunduz: tema stil sayfasindan once secilir (yanip sonme olmaz); yazi tipi sistemindir -->
   <script src="core/theme.js?v=81e24fd9"></script>
-  <link rel="stylesheet" href="style.css?v=4d616b59">
+  <link rel="stylesheet" href="style.css?v=535b9a5f">
   <link rel="stylesheet" href="analytics.css?v=35127907">
   <script src="supabase.umd.js?v=3810661a"></script>
   <script src="core/xlsx_import_worker.js?v=b0939d47"></script>
@@ -461,7 +461,7 @@
       </section>
 
       <!-- 2. ANA KPI KARTLARI (5 SANİYEDE ANLAŞILIR) -->
-      <section class="kpi-cards-grid four-cols fox-grid">
+      <section class="kpi-cards-grid five-cols fox-grid">
         <!-- Gerçekleşen Ciro -->
         <div class="kpi-card fin-kpi-card fox-card fox-card--revenue">
           <div class="kpi-card-header">
@@ -510,6 +510,18 @@
           <div class="kpi-meta">
             <span class="kpi-trend positive" id="finAvgRevPerNight">—</span>
             <span id="finNightsMoM">—</span>
+          </div>
+        </div>
+
+        <!-- Doluluk & RevPAR (kullanici 08.12.2026): computeMonthPerformance, Bugun/Analiz ile ayni -->
+        <div class="kpi-card fin-kpi-card fox-card fox-card--info">
+          <div class="kpi-card-header">
+            <span class="kpi-label">Doluluk</span>
+          </div>
+          <div class="kpi-value" id="finOccupancy">—</div>
+          <div class="kpi-meta">
+            <span class="kpi-trend positive" id="finRevpar">—</span>
+            <span id="finCapacityNote">—</span>
           </div>
         </div>
       </section>
@@ -590,7 +602,7 @@
               </div>
             </div>
             <div class="chart-summary-pills">
-              <span class="pill opex-pill">Operasyonel: <strong id="donutOpexVal">—</strong></span>
+              <span class="pill opex-pill">Genel: <strong id="donutOpexVal">—</strong></span>
               <span class="pill capex-pill">Yatırım: <strong id="donutCapexVal">—</strong></span>
             </div>
           </div>
@@ -3023,7 +3035,7 @@
   <script src="core/analysis_export_service.js?v=d05579d8"></script>
   <script src="core/chatgpt_prompt_engine.js?v=f2b351e1"></script>
   <script src="core/property_analysis_context_service.js?v=c0cc1027"></script>
-  <script src="core/finance_import_engine.js?v=0bcb5258"></script>
+  <script src="core/finance_import_engine.js?v=cc4cb709"></script>
   <script src="core/bulk_summary.js?v=48f72010"></script>
   <script src="core/income_statement.js?v=3c2e9daf"></script>
   <script src="core/import_template_guide.js?v=840297d3"></script>
@@ -3579,7 +3591,7 @@
   <script src="core/mobile_shell.js?v=8979ea0a"></script>
   <script src="core/notification_feed.js?v=941306f6"></script>
   <script src="core/command_search.js?v=1b9dbcc9"></script>
-  <script src="core/action_dispatch.js?v=0c154927"></script>
+  <script src="core/action_dispatch.js?v=ee8d1519"></script>
   <script src="core/booking_finance.js?v=338de73f"></script>
   <script src="core/booking_finance_ui.js?v=9b3127c9"></script>
   <script src="core/permission_matrix.js?v=e3a3cef2"></script>
@@ -3589,7 +3601,7 @@
   <script src="core/lex_ui.js?v=d7b70a28"></script>
   <script src="core/color_picker.js?v=8457ca4c"></script>
   <script src="core/task_page.js?v=83a423dc"></script>
-  <script src="app.js?v=44c229a0"></script>
+  <script src="app.js?v=152eec4e"></script>
   <script src="core/property_analysis_context_ui.js?v=cac26629"></script>
   <script src="core/marketing_ui.js?v=18887ae8"></script>
 </body>

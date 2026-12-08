@@ -2753,6 +2753,9 @@ body.auth-pending::after {
 
 .booking-payments { margin-top: 18px; padding-top: 14px; border-top: 1px solid rgb(var(--rgb-ink) / .1); }
 .booking-payments h3 { margin: 0 0 10px; font-size: 14px; }
+.booking-cleaning { margin-top: 18px; padding-top: 14px; border-top: 1px solid rgb(var(--rgb-ink) / .1); }
+.booking-cleaning h3 { margin: 0 0 10px; font-size: 14px; }
+.booking-cleaning-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 6px; }
 .booking-payment-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
 .booking-payment-summary > div { display: grid; gap: 3px; padding: 9px; background: rgb(var(--rgb-ink) / .04); border-radius: 8px; }
 .booking-payment-summary span, .booking-payment-row span { color: var(--text-muted); font-size: 11px; }
@@ -4977,6 +4980,8 @@ body, .app-header, .nav-tabs { background-color: var(--bg-main); }
 
 .kpi-cards-grid.four-cols { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 640px) { .kpi-cards-grid.four-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.kpi-cards-grid.five-cols { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+@media (max-width: 640px) { .kpi-cards-grid.five-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); } .kpi-cards-grid.five-cols > :last-child { grid-column: 1 / -1; } }
 
 /* Pazarlama tek sayfa (Lex + sadelik, 21.11.2026) */
 .mk-section { margin-top: 28px; }
@@ -5268,7 +5273,17 @@ th,
 .fox-chevron { font-size: 18px; color: var(--lx-text-2); }
 #finSubExpenses .clickable-row { cursor: pointer; }
 #finSubExpenses .clickable-row:hover td { background: var(--lx-weekend); }
+/* Gider halkasi: dilim = kategori; uzerine gelince digerleri soluklasir, ortada ad + tutar (08.12.2026). */
+#expenseDonutSvg .donut-slice { cursor: pointer; transition: opacity 120ms ease; outline: none; }
+#expenseDonutSvg.has-active .donut-slice:not(.is-active) { opacity: 0.35; }
+#expenseDonutSvg .donut-slice:focus-visible { stroke: var(--lx-text) !important; stroke-width: 3; }
+#expenseDonutContainer .center-sub { max-width: 92px; display: inline-block; line-height: 1.25; }
+/* Genel / Yatirim grup basligi */
+#finSubExpenses .expense-group-row td { background: var(--lx-weekend); color: var(--lx-text); font-size: 13px; padding-top: 10px; padding-bottom: 10px; }
+#finSubExpenses .expense-group-row:hover td { background: var(--lx-weekend); }
 @media (max-width: 640px) {
+  #finSubExpenses .expense-group-row td { display: block; }
+  #finSubExpenses .expense-group-row td:empty { display: none; }
   .fox-pages { grid-template-columns: 1fr; }
   .lex-screen .fox-card .kpi-value, .fox-card .kpi-value { font-size: 22px; }
   .fox-subpage .income-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
