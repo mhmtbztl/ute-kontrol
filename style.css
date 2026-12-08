@@ -1357,17 +1357,18 @@ body {
   font-size: 11px;
   font-weight: 500;
   color: var(--text-main);
-  text-shadow: 0 1px 2px rgba(0,0,0,0.6);
   overflow: hidden;
   white-space: nowrap;
   padding: 0 4px;
   cursor: pointer;
 }
 
-.tape-airbnb { background: linear-gradient(135deg, #E11D48 0%, #BE123C 100%); }
-.tape-booking { background: linear-gradient(135deg, #1D4ED8 0%, #1E40AF 100%); }
-.tape-direct { background: linear-gradient(135deg, var(--accent-emerald) 0%, #047857 100%); }
-.tape-other { background: linear-gradient(135deg, #7C3AED 0%, #6D28D9 100%); }
+/* Kutu zemini evin rengidir (satir ici, kullanici 08.12.2026); kanal giris gunundeki serittir. */
+.tape-airbnb { --tape-ch: #E11D48; }
+.tape-booking { --tape-ch: #1D4ED8; }
+.tape-direct { --tape-ch: #047857; }
+.tape-other { --tape-ch: #6D28D9; }
+.tape-booked.tape-start { box-shadow: inset 4px 0 0 var(--tape-ch, transparent); border-top-left-radius: 8px; border-bottom-left-radius: 8px; }
 
 /* =============================================================
    GÜVENLİK VE GİZLİLİK KİLİT EKRANI (SECURITY SHIELD)

@@ -14252,9 +14252,13 @@ function renderTapeChart() {
         const isCheckInDay = (booking.checkIn === dateStr);
         const isCheckOutDay = (booking.checkOut === dateStr);
 
-        tableHtml += `<td class="tape-cell ${isToday ? 'today-cell' : ''}" title="${escapeHtml(booking.guest)} (${escapeHtml(booking.channel)}) | ${booking.checkIn} - ${booking.checkOut} | Toplam: ${booking.gross} TL (Tıklayarak düzenleyin)" data-onclick="editBooking(decodeURIComponent('${encodeActionArg(booking.id)}'))" style="cursor: pointer;">
-          <div class="tape-booked ${chClass}" style="${isCheckInDay ? 'border-left: 3px solid #FCD34D;' : ''}">
-            ${escapeHtml(booking.guest.split(' ')[0])}
+        // Kutu evin rengini alir (kullanici 08.12.2026, Mulkler'deki secici); yazi zemine gore
+        // acik/koyu. Kanal giris gununde soldaki ince seritle ve ustune gelince yaziyla gorunur.
+        // data-lx-literal-color: kullanicinin rengi temaya cevrilmez.
+        const evRengi = getPropertyColor(vKey);
+        tableHtml += `<td class="tape-cell ${isToday ? 'today-cell' : ''}" title="${escapeHtml(booking.guest)} (${escapeHtml(getChannelDisplayName(booking.channel))}) | ${formatTrDate(booking.checkIn)} – ${formatTrDate(booking.checkOut)} | Toplam: ${Number(booking.gross || 0).toLocaleString('tr-TR')} TL (Tıklayarak düzenleyin)" data-onclick="editBooking(decodeURIComponent('${encodeActionArg(booking.id)}'))" style="cursor: pointer;">
+          <div class="tape-booked ${chClass}${isCheckInDay ? ' tape-start' : ''}" data-lx-literal-color style="background:${escapeHtml(evRengi)}; color:${readableTextOn(evRengi)};">
+            ${escapeHtml(String(booking.guest || '').split(' ')[0])}
           </div>
         </td>`;
       } else {
@@ -19724,6 +19728,18 @@ function getPropertyColor(villaKey) {
   if (typeof saved === 'string' && /^#[0-9a-f]{6}$/i.test(saved)) return saved.toUpperCase();
   const index = Math.max(0, Object.keys(villas).indexOf(villaKey));
   return PROPERTY_COLOR_PALETTE[index % PROPERTY_COLOR_PALETTE.length][0];
+}
+
+// Renkli zemin uzerindeki yazi (kullanici 08.12.2026: takvim kutusunda yazi okunmuyordu).
+// WCAG goreli parlaklik: beyaz ile koyu metinden hangisi daha yuksek karsitlik veriyorsa.
+function readableTextOn(hex) {
+  const m = /^#([0-9a-f]{6})$/i.exec(String(hex || ''));
+  if (!m) return '#FFFFFF';
+  const lin = c => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  const n = parseInt(m[1], 16);
+  const L = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  const koyu = 0.0175; // #1C1C1E goreli parlakligi
+  return (1.05 / (L + 0.05)) >= ((L + 0.05) / (koyu + 0.05)) ? '#FFFFFF' : '#1C1C1E';
 }
 
 function propertyNameHtml(villaKey, name) {
