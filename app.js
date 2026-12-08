@@ -5547,6 +5547,7 @@ function renderFinanceModule() {
   });
 
   const categoryTotals = {};
+  const categoryCapexTotals = {};
   getExpenseCategories().forEach(c => { categoryTotals[c.name] = 0; });
 
 
@@ -5629,6 +5630,10 @@ function renderFinanceModule() {
     // "Temizlik" ile eslesmiyor, gider grafiginde her sey "Diger"e dusuyordu.
     const kat = eslesenGiderKategorisi(exp.category);
     categoryTotals[kat] = (categoryTotals[kat] || 0) + amt;
+    // Yatirim payi kaydin turunden (ledger_contract kurali)
+    if (String(exp.type || exp.expenseType || exp.expense_type || 'OPEX').toUpperCase() === 'CAPEX') {
+      categoryCapexTotals[kat] = (categoryCapexTotals[kat] || 0) + amt;
+    }
   });
 
   // Rezervasyondan ve temizlik defterinden OTOMATIK gelen giderler de
@@ -5699,6 +5704,7 @@ function renderFinanceModule() {
 
   setEl('finSoldNights', `${totalSoldNights} gece`);
   setEl('finAvgRevPerNight', avgRevPerNight === null ? 'ADR: — (satılan gece yok)' : `ADR ${avgRevPerNight.toLocaleString('tr-TR')} TL (net oda geliri / satılan gece)`);
+  renderFinanceOccupancyCard();
 
   // "geçen aya göre" rozetleri de statik HTML'di.
   const prevTotals = computePreviousPeriodTotals();
@@ -5708,7 +5714,7 @@ function renderFinanceModule() {
   setEl('finNightsMoM', formatMoMLabel(totalSoldNights, prevTotals.nights));
 
   // Render Expense Donut Chart & Category Table
-  renderExpenseDonutAndTable(categoryTotals, totalExpense, totalRevenue, totalOpex, totalCapex);
+  renderExpenseDonutAndTable(categoryTotals, totalExpense, totalRevenue, totalOpex, totalCapex, categoryCapexTotals);
 
   // Gelirler karti (phase97): ayni defterden
   renderIncomeSection(ledger);
@@ -5735,43 +5741,139 @@ function renderFinanceModule() {
 
 }
 
+// Doluluk ve RevPAR karti (kullanici 08.12.2026: "revpar gibi metrikler"). Hesap yeni
+// degil: computeMonthPerformance (Bugun, Analiz, Finans KPI tablosu ile ayni). Yil
+// seciliyse aylar TOPLANIR, oran toplamdan (Analiz kurali). Aya oturmayan tarih
+// araliginda kapasite olculemez: "—" ve neden (CLAUDE.md 3.6).
+function financePeriodMonths(period) {
+  const p = String(period || '');
+  if (/^\d{4}-\d{2}$/.test(p)) return [p];
+  if (/^\d{4}-YEAR$/.test(p)) return Array.from({ length: 12 }, (_, i) => `${p.slice(0, 4)}-${String(i + 1).padStart(2, '0')}`);
+  return null;
+}
+
+function computeFinanceOccupancy(period, villa) {
+  const aylar = financePeriodMonths(period);
+  if (!aylar) return { measurable: false, reason: 'Doluluk yalnız ay ya da yıl seçiliyken ölçülür.' };
+  let nights = 0, roomRevenue = 0, available = 0;
+  aylar.forEach(m => {
+    const perf = computeMonthPerformance(m, villa || 'ALL') || {};
+    nights += Number(perf.nights) || 0;
+    roomRevenue += Number(perf.roomRevenue) || 0;
+    available += Number(perf.available) || 0;
+  });
+  if (!(available > 0)) return { measurable: false, nights, reason: 'Bu dönemde satılabilir gece yok (mülk faaliyette değil).' };
+  return {
+    measurable: true, nights, available,
+    occupancy: Number(((nights / available) * 100).toFixed(1)),
+    revpar: Math.round(roomRevenue / available)
+  };
+}
+
+function renderFinanceOccupancyCard() {
+  const o = computeFinanceOccupancy(currentFilter && currentFilter.period, currentFilter && currentFilter.villa);
+  if (!o.measurable) {
+    setEl('finOccupancy', '—');
+    setEl('finRevpar', 'RevPAR: —');
+    setEl('finCapacityNote', o.reason);
+    return;
+  }
+  setEl('finOccupancy', `%${o.occupancy.toLocaleString('tr-TR')}`);
+  setEl('finRevpar', `RevPAR ${o.revpar.toLocaleString('tr-TR')} TL (net oda geliri / satılabilir gece)`);
+  setEl('finCapacityNote', `${o.nights.toLocaleString('tr-TR')} / ${o.available.toLocaleString('tr-TR')} satılabilir gece dolu`);
+}
+
 // -------------------------------------------------------------
 // GİDER ANALİZİ DONUT GRAFİĞİ VE TABLOSU
 // -------------------------------------------------------------
-function renderExpenseDonutAndTable(categoryTotals, totalExpense, totalRevenue, totalOpex, totalCapex) {
-  document.getElementById('donutCenterVal').innerText = `${Math.round(totalExpense).toLocaleString('tr-TR')} TL`;
-  document.getElementById('donutOpexVal').innerText = `${Math.round(totalOpex).toLocaleString('tr-TR')} TL`;
-  document.getElementById('donutCapexVal').innerText = `${Math.round(totalCapex).toLocaleString('tr-TR')} TL`;
+function renderExpenseDonutAndTable(categoryTotals, totalExpense, totalRevenue, totalOpex, totalCapex, categoryCapexTotals) {
+  const capexByCat = categoryCapexTotals || {};
+  const tl = v => `${Math.round(v).toLocaleString('tr-TR')} TL`;
+  const pay = v => (totalExpense > 0 ? `%${((v / totalExpense) * 100).toFixed(1)}` : '—');
+  document.getElementById('donutCenterVal').innerText = tl(totalExpense);
+  document.getElementById('donutOpexVal').innerText = tl(totalOpex);
+  document.getElementById('donutCapexVal').innerText = tl(totalCapex);
+
+  // Genel (isletme) ve Yatirim gruplari (kullanici 08.12.2026: "yatirim giderleri ve genel
+  // giderler oldugu anlasilmiyor"). Ayrim kaydin kendi turunden gelir (categoryCapexTotals);
+  // ayni kategoride iki tur varsa iki satir olur. Halkada once genel, sonra yatirim dilimleri.
+  const GRUPLAR = [
+    { key: 'OPEX', title: 'Genel giderler (işletme)', short: 'Genel' },
+    { key: 'CAPEX', title: 'Yatırım giderleri', short: 'Yatırım' }
+  ];
+  const parcalar = [];
+  GRUPLAR.forEach(grup => {
+    getExpenseCategories().forEach(cat => {
+      const toplam = categoryTotals[cat.name] || 0;
+      const yatirim = Math.min(Math.max(capexByCat[cat.name] || 0, 0), toplam);
+      const amt = grup.key === 'CAPEX' ? yatirim : toplam - yatirim;
+      if (amt > 0.005) parcalar.push({ cat, grup, amt, bolunmus: yatirim > 0.005 && toplam - yatirim > 0.005 });
+    });
+  });
 
   const svg = document.getElementById('expenseDonutSvg');
   svg.innerHTML = '';
 
+  // Dilimin ne oldugu (kullanici 08.12.2026: "uzerine gelince neyin ne oldugu gozuksun"):
+  // fare, klavye odagi ya da dokunma ortadaki yaziyi o kategoriye cevirir; ayrilinca toplam.
+  // Ikinci dokunma/tiklama (ya da Enter) kategorinin kayit sayfasini acar: duzenleme orada.
+  // <title> eskiden innerHTML ile yaziliyordu ve guvenlik sinirinda dusuyordu.
+  const centerSub = document.querySelector('#expenseDonutContainer .center-sub');
+  const centerVal = document.getElementById('donutCenterVal');
+  const showSlice = (path, p) => {
+    svg.querySelectorAll('path.is-active').forEach(x => x.classList.remove('is-active'));
+    if (!path) {
+      svg.classList.remove('has-active');
+      if (centerSub) centerSub.textContent = 'Toplam Gider';
+      if (centerVal) centerVal.textContent = tl(totalExpense);
+      return;
+    }
+    path.classList.add('is-active');
+    svg.classList.add('has-active');
+    if (centerSub) centerSub.textContent = `${p.grup.short} · ${p.cat.name}`;
+    if (centerVal) centerVal.textContent = `${tl(p.amt)} · ${pay(p.amt)}`;
+  };
+  const openCategory = name => setFinanceView('category', name);
+
   const cx = 100, cy = 100, r = 70;
   let startAngle = 0;
-
-  // Donut slices
-  getExpenseCategories().forEach(cat => {
-    const amt = categoryTotals[cat.name] || 0;
-    if (amt <= 0 || totalExpense <= 0) return;
-    const sliceAngle = (amt / totalExpense) * 360;
+  parcalar.forEach(p => {
+    if (totalExpense <= 0) return;
+    // Tek dilim tam daireyse yay cizilemez (baslangic = bitis): 359.99 derece.
+    const sliceAngle = Math.min((p.amt / totalExpense) * 360, 359.99);
     const endAngle = startAngle + sliceAngle;
-
     const x1 = cx + r * Math.cos((Math.PI * (startAngle - 90)) / 180);
     const y1 = cy + r * Math.sin((Math.PI * (startAngle - 90)) / 180);
     const x2 = cx + r * Math.cos((Math.PI * (endAngle - 90)) / 180);
     const y2 = cy + r * Math.sin((Math.PI * (endAngle - 90)) / 180);
-
     const largeArc = sliceAngle > 180 ? 1 : 0;
-    const pathData = `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2} Z`;
 
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', pathData);
-    path.setAttribute('fill', cat.color);
+    path.setAttribute('d', `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2} Z`);
+    path.setAttribute('fill', p.cat.color);
     path.style.stroke = 'var(--lx-bg)';
     path.setAttribute('stroke-width', '2');
-    path.innerHTML = `<title>${escapeHtml(cat.name)}: ${amt.toLocaleString('tr-TR')} TL (%${((amt/totalExpense)*100).toFixed(1)})</title>`;
+    const label = `${p.grup.short} · ${p.cat.name}: ${tl(p.amt)} (${pay(p.amt)}). Kayıtları açmak için tıklayın.`;
+    path.setAttribute('tabindex', '0');
+    path.setAttribute('role', 'button');
+    path.setAttribute('aria-label', label);
+    path.classList.add('donut-slice');
+    const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+    title.textContent = label;
+    path.appendChild(title);
+    path.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') showSlice(path, p); });
+    path.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') showSlice(null); });
+    path.addEventListener('focus', () => showSlice(path, p));
+    path.addEventListener('blur', () => showSlice(null));
+    // Fareyle tek tik acar (bilgi zaten uzerine gelince gorundu); dokunmada ilk dokunus gosterir.
+    path.addEventListener('click', () => {
+      if (path.classList.contains('is-active')) openCategory(p.cat.name);
+      else showSlice(path, p);
+    });
+    path.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openCategory(p.cat.name); }
+    });
     svg.appendChild(path);
-
     startAngle = endAngle;
   });
 
@@ -5781,6 +5883,7 @@ function renderExpenseDonutAndTable(categoryTotals, totalExpense, totalRevenue, 
   innerCircle.setAttribute('cy', cy);
   innerCircle.setAttribute('r', '50');
   innerCircle.style.fill = 'var(--lx-bg)';
+  innerCircle.style.pointerEvents = 'none';
   svg.appendChild(innerCircle);
 
   // Category Table
@@ -5790,27 +5893,40 @@ function renderExpenseDonutAndTable(categoryTotals, totalExpense, totalRevenue, 
   // Onceki donemin kategori toplamlari. Burada eskiden `dummyMoMDeltas` adinda
   // sabit bir tablo vardi ("↑ %14", "↑ %4"...) ve musteriye gercek trendmis
   // gibi gosteriliyordu - hangi ay secilirse secilsin ayni sayilar.
+  // Bolunmus kategoride (ayni kategori iki grupta) onceki ay yalniz kategori
+  // toplami olarak bilinir; parcayi butunle kiyaslamak yanlis olur: "—".
   const prevCategoryTotals = computePreviousPeriodCategoryTotals();
 
-  getExpenseCategories().forEach(cat => {
-    const amt = categoryTotals[cat.name] || 0;
-    if (amt <= 0) return;
-    const shareExpense = totalExpense > 0 ? (amt / totalExpense) * 100 : 0;
-    const shareRev = totalRevenue > 0 ? (amt / totalRevenue) * 100 : 0;
-    const deltaStr = formatMoMDelta(amt, prevCategoryTotals[cat.name] || 0);
-
-    const tr = document.createElement('tr');
-    tr.className = 'clickable-row';
-    tr.setAttribute('data-onclick', `setFinanceView('category', decodeURIComponent('${encodeActionArg(cat.name)}'))`);
-    tr.innerHTML = `
-      <td><span class="cat-dot" style="background:${cat.color};"></span> <strong>${escapeHtml(cat.name)}</strong></td>
-      <td><strong>${Math.round(amt).toLocaleString('tr-TR')} TL</strong></td>
-      <td>%${shareExpense.toFixed(1)}</td>
-      <td>%${shareRev.toFixed(1)}</td>
-      <td><span class="${deltaStr.includes('↑') ? 'text-rose' : 'text-emerald'}">${deltaStr}</span></td>
-      <td style="text-align: right;"><span class="fox-chevron" aria-hidden="true">›</span></td>
+  GRUPLAR.forEach(grup => {
+    const satirlar = parcalar.filter(p => p.grup === grup);
+    if (!satirlar.length) return;
+    const grupToplam = grup.key === 'CAPEX' ? totalCapex : totalOpex;
+    const baslik = document.createElement('tr');
+    baslik.className = 'expense-group-row';
+    baslik.innerHTML = `
+      <td colspan="2"><strong>${escapeHtml(grup.title)}</strong> · <strong>${tl(grupToplam)}</strong></td>
+      <td>${pay(grupToplam)}</td>
+      <td>${totalRevenue > 0 ? `%${((grupToplam / totalRevenue) * 100).toFixed(1)}` : '—'}</td>
+      <td colspan="2"></td>
     `;
-    tbody.appendChild(tr);
+    tbody.appendChild(baslik);
+
+    satirlar.forEach(p => {
+      const shareRev = totalRevenue > 0 ? (p.amt / totalRevenue) * 100 : 0;
+      const deltaStr = p.bolunmus ? '—' : formatMoMDelta(p.amt, prevCategoryTotals[p.cat.name] || 0);
+      const tr = document.createElement('tr');
+      tr.className = 'clickable-row';
+      tr.setAttribute('data-onclick', `setFinanceView('category', decodeURIComponent('${encodeActionArg(p.cat.name)}'))`);
+      tr.innerHTML = `
+        <td><span class="cat-dot" style="background:${p.cat.color};"></span> <strong>${escapeHtml(p.cat.name)}</strong></td>
+        <td><strong>${tl(p.amt)}</strong></td>
+        <td>${pay(p.amt)}</td>
+        <td>%${shareRev.toFixed(1)}</td>
+        <td><span class="${deltaStr.includes('↑') ? 'text-rose' : 'text-emerald'}">${deltaStr}</span></td>
+        <td style="text-align: right;"><span class="fox-chevron" aria-hidden="true">›</span></td>
+      `;
+      tbody.appendChild(tr);
+    });
   });
 }
 
@@ -8466,6 +8582,80 @@ async function deleteBookingPayment(paymentId, bookingId) {
   }
 }
 
+// Rezervasyonun temizligi (kullanici 08.12.2026: "temizlik bekliyor rezervasyonlardan
+// duzenlenmiyor, is yuku cikartiyor"). Yeni kural YOK: dugmeler Operasyon temizlik
+// sayfasinin ayni fonksiyonlarini cagirir (markCleaningDone, markCleaningSkipped,
+// inspectCleaningExecution, openEditCleaningTaskModal) ve ayni yetkiyle
+// (canManageOperationsRole) gorunur. Islemden sonra panel yeni veriyle yeniden acilir.
+function bookingCleaningSectionHtml(booking, cleaning, cleaningStatus) {
+  const yonetir = canManageOperationsRole(activeTenant?.role);
+  const iptal = String(booking.status || '').toUpperCase() === 'CANCELLED';
+  if (!cleaning) {
+    if (isBulkSummaryBooking(booking)) return '';
+    const ekle = canWriteSalesRole(activeTenant?.role) && !iptal
+      ? ` <button type="button" class="lex-link-inline" data-onclick="editBooking(decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Temizlik maliyetini gir</button>` : '';
+    return `<section class="booking-cleaning"><h3>Temizlik</h3><p class="sub-text">Bu rezervasyonun temizlik görevi yok; maliyet bilinmiyor.${ekle}</p></section>`;
+  }
+  const api = getOperationsApi();
+  const t = api && typeof api.attachExecutions === 'function'
+    ? (api.attachExecutions([cleaning], appData?.cleaningExecutions || [])[0] || cleaning) : cleaning;
+  const execution = t.execution || null;
+  const bekliyor = t.workflowState === 'AWAITING_INSPECTION';
+  const acik = t.status !== 'DONE' && t.status !== 'SKIPPED';
+  const durum = bekliyor ? 'Temizlikçi bitirdi, kontrol bekliyor'
+    : (acik && execution ? 'Temizlikçiye atandı' : cleaningStatus);
+  const tutar = t.amount == null || t.amount === '' ? 'Bilinmiyor' : `${Number(t.amount).toLocaleString('tr-TR')} ₺`;
+  const satirHtml = (label, value) => `<div class="booking-detail-row"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value == null || value === '' ? '—' : String(value))}</strong></div>`;
+  const dugmeHtml = (eylem, metin, ana = false, title = '') => `<button type="button" class="lex-btn${ana ? ' lex-btn--primary' : ''}"${title ? ` title="${escapeHtml(title)}"` : ''} data-onclick="bookingCleaningAction('${eylem}', decodeURIComponent('${encodeActionArg(String(booking.id))}'))">${escapeHtml(metin)}</button>`;
+  const dugmeler = !yonetir ? [] : [
+    bekliyor && execution ? dugmeHtml('approve', 'Onayla (gider oluşur)', true) : '',
+    acik && !bekliyor && !execution && String(t.date || '') <= getTodayStr() ? dugmeHtml('done', 'Yapıldı', true) : '',
+    acik && !bekliyor ? dugmeHtml('skip', 'Gerek kalmadı', false, 'Misafir gelmedi, iptal ya da ev kullanılmadı: gider ve borç oluşmaz') : '',
+    !acik && !t.paid && !execution ? dugmeHtml('undo', 'Geri al (planlı yap)') : '',
+    dugmeHtml('edit', 'Tarih, tutar, temizlikçi')
+  ].filter(Boolean);
+  const sayfa = `<button type="button" class="lex-link-inline" data-onclick="bookingCleaningAction('page', decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Temizlik sayfasını aç</button>`;
+  return `<section class="booking-cleaning" data-cleaning-task-id="${escapeHtml(String(t.id || ''))}"><h3>Temizlik</h3>
+    <div class="booking-detail-grid">
+      ${satirHtml('Durum', durum)}
+      ${satirHtml('Tarih', t.date ? formatTrDate(t.date) : '—')}
+      ${satirHtml('Temizlikçi', t.cleaner || 'Belirtilmedi')}
+      ${satirHtml('Maliyet (personele)', tutar + (t.paid ? ' · ödendi' : ''))}
+    </div>
+    ${dugmeler.length ? `<div class="booking-cleaning-actions">${dugmeler.join('')}</div>` : ''}
+    <p class="sub-text">${sayfa} · kontrol listesi ve atama orada.${t.date && String(t.date) > getTodayStr() && acik && !execution && yonetir ? ' “Yapıldı” temizlik günü gelince görünür.' : ''}</p>
+  </section>`;
+}
+
+async function bookingCleaningAction(action, bookingId) {
+  const booking = (appData.bookings || []).find(item => String(item.id) === String(bookingId));
+  const task = booking ? findBookingCleaningTask(booking) : null;
+  if (!task) return false;
+  const taskId = task.id || task.dbId;
+  if (action === 'page') {
+    if (typeof SidePanel !== 'undefined') SidePanel.close();
+    if (goTo('operations:cleaning') === false) return false;
+    return openCleaningPage(taskId);
+  }
+  if (action === 'edit') {
+    if (typeof SidePanel !== 'undefined') SidePanel.close();
+    return openEditCleaningTaskModal(taskId);
+  }
+  let ok = false;
+  if (action === 'done') ok = await markCleaningDone(taskId);
+  else if (action === 'skip') ok = await markCleaningSkipped(taskId);
+  else if (action === 'undo') ok = await markCleaningPlanned(taskId);
+  else if (action === 'approve') {
+    const api = getOperationsApi();
+    const t = api ? api.attachExecutions([task], appData?.cleaningExecutions || [])[0] : null;
+    if (!t || !t.execution) return false;
+    ok = await inspectCleaningExecution(t.execution.id, true);
+  } else return false;
+  if (typeof renderManageBookingsTable === 'function') renderManageBookingsTable();
+  openBookingDetailsPanel(bookingId);
+  return ok;
+}
+
 function openBookingDetailsPanel(bookingId) {
   const booking = (appData.bookings || []).find(item => String(item.id) === String(bookingId));
   if (!booking || typeof SidePanel === 'undefined') return false;
@@ -8523,9 +8713,8 @@ function openBookingDetailsPanel(bookingId) {
     ${detailHtml('OTA + ödeme komisyonu (gider)', e.commission > 0 ? '− ' + tl(e.commission) : tl(0))}
     ${detailHtml('Temizlik maliyeti (personele, gider)', temizlikMaliyeti)}
     ${detailHtml('Kalan (tahmini)', e.cancelled ? '—' : tl(e.remaining))}
-    ${detailHtml('Temizlik görevi', cleaningStatus)}
     ${detailHtml('Kaynak talep', lead ? (lead.guest || lead.guestName || lead.channel || 'Bağlı talep') : 'Bağlı talep yok')}
-  </div>${paymentHtml}`;
+  </div>${bookingCleaningSectionHtml(booking, cleaning, cleaningStatus)}${paymentHtml}`;
   const canDeleteBooking = canManageTenantRole(activeTenant?.role);
   const footerHtml = `${canDeleteBooking ? `<button type="button" class="btn btn-danger" data-onclick="deleteBookingUI(decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Sil</button>` : ''}
     <button type="button" class="btn btn-primary" data-onclick="editBooking(decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Düzenle</button>`;
