@@ -240,6 +240,7 @@
 .ba-table tfoot tr.ba-total th, .ba-table tfoot tr.ba-total td { color: var(--text-main); font-weight: 650; border-top: 1px solid var(--ba-axis); }
 .ba-table-compact th, .ba-table-compact td { padding: 7px 8px; }
 .ba-table-compact tbody th { display: flex; align-items: center; gap: 8px; }
+.ba-cell-sub { display: block; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
 
 .ba-sort {
   display: inline-flex; align-items: center; gap: 4px;

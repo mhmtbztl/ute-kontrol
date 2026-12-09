@@ -3010,6 +3010,7 @@ body.side-panel-open { overflow: hidden; }
 .marker-checkin { color: var(--accent-blue-text); background: rgb(var(--rgb-blue) / 0.16); }
 .marker-checkout { color: var(--accent-amber-text); background: rgb(var(--rgb-amber) / 0.16); }
 .marker-cleaning { color: var(--accent-rose-text); background: rgb(var(--rgb-rose) / 0.16); }
+.marker-amount-unknown { color: var(--accent-amber-text); background: transparent; border: 1px dashed rgb(var(--rgb-amber) / 0.6); }
 .booking-detail-grid { display: grid; gap: 2px; }
 .booking-detail-row { display: flex; justify-content: space-between; gap: 18px; padding: 11px 0; border-bottom: 1px solid var(--border-subtle); }
 .booking-detail-row span { color: var(--text-muted); }

@@ -252,7 +252,12 @@ hedefler artık net ciroyla kıyaslanır. **Form (b):** tutar "Net | Brüt" seç
 varsayılan Ayarlar → Kanallar'da (`tenant_settings.booking_entry_modes`, göç yok). Net girişte net sabittir, brüt kanal
 oranından `BookingFinance.amountFromNet` ile bulunur (komisyon bir kez); komisyon tutarı elle düzeltilince net yine sabit,
 brüt ve oran yeniden hesaplanır. Yöntemi bilinmeyen eski kayıt belirsiz açılır, `entryMode` gönderilmez (tetikleyici kanıttan
-çıkarımı korur); kullanıcı seçince yazılır. Ağı `booking_entry_mode_tests`, tarayıcı kapısı. Ağı `ledger_contract_tests` (K-05),
+çıkarımı korur); kullanıcı seçince yazılır. Ağı `booking_entry_mode_tests`, tarayıcı kapısı. **Ekranlar (c):** Analiz kanal tablosunda net ciro, altında brüt ve
+komisyon (`buildChannels` `grossRevenue`/`commission`/`commissionRate`; brüt − komisyon = net); Finans Gelirler konaklama
+kartında brüt − OTA komisyonu; rezervasyon ödeme panelinde "Beklenen net gelir" (`amount_due`) tahsilattan ayrı;
+Rezervasyonlar'da `amount_entry_mode` NULL kayıt "Tutar türü belirsiz" işaretli ve özette sayılır
+(`isBookingAmountModeUnknown`; sütun gelmediyse `undefined`, belirsiz sayılmaz; iptal ve toplu özet hariç). Ağı
+`booking_analytics_tests` K-2, `g9_canli_tests` K-05c–g. Ağı `ledger_contract_tests` (K-05),
 `usali_revenue_treatment_tests` 7–8, `executive_snapshot_tests`, `booking_finance_live_tests`.
 
 K-04 sözleşmesi (kullanıcı kararı 23–25 Eylül 2026; phase45) — **OTA satırları K-05 ile değişti**:
