@@ -3079,6 +3079,9 @@ body.side-panel-open { overflow: hidden; }
 .booking-finance-options { margin: 16px 0; padding: 16px; border: 1px solid rgba(148,163,184,.22); border-radius: 12px; }
 .finance-toggle { display: flex; align-items: center; gap: 9px; margin: 14px 0; cursor: pointer; }
 .finance-toggle input { width: auto; }
+/* K-05 tutar girisi: secili olmayan tutar hesaplanir, salt okunur gorunur. */
+.booking-amount-group .booking-entry-mode { margin-bottom: 4px; }
+.booking-amount-group input[readonly] { background: transparent; border-style: dashed; color: var(--text-secondary); }
 .finance-collection-row { margin: 10px 0; }
 .finance-collection-inputs { display: grid; grid-template-columns: minmax(0, 1fr) 80px; gap: 8px; }
 .booking-tax-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
