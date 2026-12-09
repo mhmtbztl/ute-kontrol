@@ -1095,7 +1095,7 @@ işaretini temizlik sürerken yazar (`set_cleaning_manager_marks`, Z'ye dokunmaz
 yayına eklenir; phase125: `income_entries.category`. İkisi de göç yokken istemciyi kırmaz. Canlı süitler 16/16 ve 7/7.
 
 **phase127 (`migration_phase127_net_booking_revenue.sql`, K-05 net rezervasyon geliri) ve düzeltmesi phase129 9 Aralık 2026'da
-test projesine uygulandı; üretimde BEKLİYOR (sıra: önce 129, sonra 127).** phase127 üretimde `55006 pending trigger events` ile
+test projesine, aynı gün kullanıcı tarafından üretime uygulandı (önce 129, sonra 127); üretimde doğrulandı** (`schema_migrations` 127 ve 129, 83 kayıtta net tutar doğru, kapanış `schemaVersion` 6). phase127 üretimde `55006 pending trigger events` ile
 durdu: geri doldurma ertelenmiş `trg_booking_finance_consistency` olaylarını kuyruğa atıyor, aynı işlemde `ALTER TABLE …
 ENABLE TRIGGER` reddediliyor; test projesinde rezervasyon olmadığı için görünmedi. **Tuzak:** ertelenmiş kısıt tetikleyicisi
 olan tabloda aynı işlemde DML'den sonra `ALTER TABLE` yapmayın ya da önce `SET CONSTRAINTS ALL IMMEDIATE`; göçü boş tabloda
