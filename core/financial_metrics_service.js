@@ -53,7 +53,9 @@ function splitBookingStayNights(b) {
   const discount = Number(b.discount || 0);
   const otaComm = Number(b.otaComm || b.otaCommission || b.ota_commission || 0);
 
-  // Pure Room Accommodation Revenue: gross minus cleaning fee and discount
+  // Gece payi komisyon ONCESI oda gelirini tasir (kanal ekonomisi brut ->
+  // dagitim maliyeti -> net zincirini buradan kurar). K-05 net cirosu
+  // toplama asamasinda komisyon dusulerek bulunur (asagidaki iki metrik).
   const roomRevenue = Math.max(0, gross - cleanFee - discount);
   const roomRevPerNight = totalNights > 0 ? roomRevenue / totalNights : 0;
   const cleanFeePerNight = totalNights > 0 ? cleanFee / totalNights : 0;
@@ -249,8 +251,10 @@ function computeFinancialMetricsForRange({
     else manualOpex += amount;
   });
 
-  const revenue = roundMoney(financialRevenue);
-  const opex = roundMoney(manualOpex + otaCommission);
+  // K-05 (CLAUDE.md 3.4): OTA komisyonu gelirden duser, OPEX'e girmez.
+  roomRevenue -= otaCommission;
+  const revenue = roundMoney(financialRevenue - otaCommission);
+  const opex = roundMoney(manualOpex);
   const operatingProfit = roundMoney(revenue - opex);
   const netCashProfit = roundMoney(operatingProfit - capex);
   return {
@@ -375,19 +379,14 @@ function computeFinancialMetrics({
   });
 
   // Canonical booking contract:
-  // - gross - discount is recognized revenue;
+  // - gross - discount - OTA commission is recognized revenue (K-05: net);
   // - guest cleaning fee is a revenue component, never an inferred cost;
-  // - OTA commission recorded on the booking is distribution OPEX;
+  // - OTA commission is already out of revenue: it is NOT added to OPEX;
   // - actual cleaning payout comes only from the expense ledger.
-  totalOpex += totalBookedOtaCommission;
-  if (totalBookedOtaCommission > 0) {
-    categoryTotals['OTA Komisyonu'] = roundMoney(
-      (categoryTotals['OTA Komisyonu'] || 0) + totalBookedOtaCommission
-    );
-  }
 
   // 5. Financial & STR Calculations (Guarded against NaN & Infinity)
-  const finRevenue = roundMoney(targetFinancialRevenue);
+  // K-05: OTA komisyonu gelirden duser (OPEX'e eklenmez).
+  const finRevenue = roundMoney(targetFinancialRevenue - totalBookedOtaCommission);
   const finOpex = roundMoney(totalOpex);
   const finCapex = roundMoney(totalCapex);
   const operatingProfit = roundMoney(finRevenue - finOpex);
@@ -395,7 +394,7 @@ function computeFinancialMetrics({
   const operatingMargin = finRevenue > 0 ? roundMoney((operatingProfit / finRevenue) * 100) : 0;
   const netCashMargin = finRevenue > 0 ? roundMoney((netCashProfit / finRevenue) * 100) : 0;
 
-  const roomRevenue = roundMoney(targetRoomRevenue);
+  const roomRevenue = roundMoney(targetRoomRevenue - totalBookedOtaCommission);
   const cleaningRevenue = roundMoney(targetCleaningRevenue);
   const occupancy = availableNights > 0 ? roundMoney((targetSoldNights / availableNights) * 100) : 0;
   const adr = targetSoldNights > 0 ? roundMoney(roomRevenue / targetSoldNights) : 0;

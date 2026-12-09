@@ -74,15 +74,21 @@ test('G: oda geliri, temizlik geliri, indirim ve odeme komisyonu gecelere dagili
   yakin(mart.adr, 7300, 'ADR = net oda / gece');
 });
 
-test('OPEX = elle + OTA + odeme komisyonu + yapilmis temizlik; net kar = gelir - OPEX - CAPEX', () => {
+test('K-05: OTA komisyonu gelirden duser, OPEX = elle + odeme komisyonu + yapilmis temizlik; net kar K-04 ile ayni', () => {
   const k = ay('2031-05', {
     bookings: [{ checkIn: '2031-05-01', checkOut: '2031-05-03', gross: 10000, cleanFee: 1000, otaComm: 1500, paymentCommission: 200 }],
     expenses: [{ date: '2031-05-02', type: 'OPEX', amount: 700 }, { date: '2031-05-02', type: 'CAPEX', amount: 5000 }],
     cleaningTasks: [{ date: '2031-05-03', amount: 600, status: 'DONE' }]
   });
-  yakin(k.totalOpex, 700 + 1500 + 200 + 600, 'OPEX');
-  yakin(k.netProfit, 10000 - 3000 - 5000, 'net kar');
+  yakin(k.grossBooking, 10000, 'brut rezervasyon');
+  yakin(k.otaCommission, 1500, 'komisyon ayri tasinir (kanal analizi)');
+  yakin(k.netBooking, 8500, 'net rezervasyon = brut - OTA');
+  yakin(k.netRoomRevenue, 10000 - 1000 - 1500, 'ciro = brut - temizlik ucreti - indirim - OTA');
+  yakin(k.totalRevenue, 8500, 'toplam gelir net');
+  yakin(k.totalOpex, 700 + 200 + 600, 'OPEX: OTA komisyonu ikinci kez dusulmez');
+  yakin(k.netProfit, 10000 - 3000 - 5000, 'net kar K-04 ile sayisal olarak ayni');
   yakin(k.operatingProfit, 7000, 'faaliyet kari');
+  yakin(k.adr, 7500 / 2, 'ADR net ciro uzerinden');
 });
 
 test('Iptal rezervasyon ciroya girmez; ucret maliyet diye kopyalanmaz (gorev yoksa maliyet 0)', () => {

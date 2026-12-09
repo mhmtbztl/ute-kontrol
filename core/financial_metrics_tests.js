@@ -136,14 +136,14 @@ runTest('2. STR Operational Fixture: ADR, RevPAR, and Occupancy using Room Reven
 // -------------------------------------------------------------
 // TEST 3: CRITICAL TEST 14 — OTA Commission & Cleaning Revenue Decoupling
 // -------------------------------------------------------------
-runTest('3. Critical Test 14: Booking Room Rev 10k, Cleaning 2k, OTA 1.5k; Finance Rev 12k, OPEX 1.5k', () => {
+runTest('3. Critical Test 14 (K-05): Room 10k, Cleaning 2k, OTA 1.5k; net Finance Rev 10.5k, OPEX 0', () => {
   // Booking:
   // Room Revenue = 10,000 TL
   // Cleaning Revenue = 2,000 TL
   // Gross = 12,000 TL
   // OTA Commission = 1,500 TL
-  // Financial Revenue = 12,000 TL. OTA Commission Expense is derived once from
-  // the booking contract; it is not copied into the manual expense ledger.
+  // K-05 (CLAUDE.md 3.4, 09.12.2026): OTA commission comes OUT OF revenue
+  // (net booking income). It is not an expense, so it is deducted exactly once.
   
   const booking = {
     id: 'BK-CRIT-14',
@@ -170,20 +170,20 @@ runTest('3. Critical Test 14: Booking Room Rev 10k, Cleaning 2k, OTA 1.5k; Finan
   });
 
   // Expected Validations:
-  // 1. Financial Revenue = 12,000 TL
-  assert.strictEqual(metrics.financial.revenue, 12000, 'Financial Revenue must be 12.000 TL');
+  // 1. Financial Revenue = 12,000 - 1,500 = 10,500 TL (net of OTA commission)
+  assert.strictEqual(metrics.financial.revenue, 10500, 'Financial Revenue must be net of OTA commission (10.500 TL)');
 
-  // 2. OPEX = 1,500 TL (commission counted once as OPEX)
-  assert.strictEqual(metrics.financial.operatingExpenses, 1500, 'Operating Expense must include commission once (1.500 TL)');
+  // 2. OPEX = 0 (commission already out of revenue, never added again)
+  assert.strictEqual(metrics.financial.operatingExpenses, 0, 'OTA commission must not be added to OPEX (K-05)');
 
   // 3. Operating Profit Impact = 10,500 TL before other expenses
   assert.strictEqual(metrics.financial.operatingProfit, 10500, 'Operating profit impact must be exactly 10.500 TL');
 
-  // 4. Room Revenue = 10,000 TL
-  assert.strictEqual(metrics.operations.roomRevenue, 10000, 'Room revenue must be 10.000 TL');
+  // 4. Room Revenue = 10,000 - 1,500 = 8,500 TL (net)
+  assert.strictEqual(metrics.operations.roomRevenue, 8500, 'Room revenue must be net of OTA commission (8.500 TL)');
 
-  // 5. ADR = 5,000 TL (10,000 / 2 nights). NEVER 12,000 / 2 = 6,000 TL!
-  assert.strictEqual(metrics.operations.adr, 5000, 'ADR must be calculated from 10.000 TL (5.000 TL/night), NEVER 12.000 TL');
+  // 5. ADR = 4,250 TL (8,500 / 2 nights). Never gross 12,000 / 2.
+  assert.strictEqual(metrics.operations.adr, 4250, 'ADR must be net room revenue / nights (4.250 TL)');
 
   // 6. Commission is NOT deducted twice
   assert(metrics.financial.operatingProfit !== (12000 - 1500 - 1500), 'Commission must not be double deducted');
@@ -460,10 +460,11 @@ runTest('12. Custom range keeps accrual, inventory, OPEX and CAPEX definitions c
     ]
   });
 
-  assert.strictEqual(metrics.financial.revenue, 4400);
-  assert.strictEqual(metrics.operations.roomRevenue, 3800);
+  // K-05: OTA komisyonu (200 + 240) gelirden duser, OPEX'e girmez; kar ayni kalir.
+  assert.strictEqual(metrics.financial.revenue, 3960);
+  assert.strictEqual(metrics.operations.roomRevenue, 3360);
   assert.strictEqual(metrics.operations.cleaningRevenue, 600);
-  assert.strictEqual(metrics.financial.operatingExpenses, 940);
+  assert.strictEqual(metrics.financial.operatingExpenses, 500);
   assert.strictEqual(metrics.financial.capex, 1000);
   assert.strictEqual(metrics.financial.operatingProfit, 3460);
   assert.strictEqual(metrics.financial.netCashProfit, 2460);
@@ -471,8 +472,8 @@ runTest('12. Custom range keeps accrual, inventory, OPEX and CAPEX definitions c
   assert.strictEqual(metrics.operations.soldNights, 4);
   assert.strictEqual(metrics.operations.availableNights, 6);
   assert.strictEqual(metrics.operations.occupancy, 66.67);
-  assert.strictEqual(metrics.operations.adr, 950);
-  assert.strictEqual(metrics.operations.revpar, 633.33);
+  assert.strictEqual(metrics.operations.adr, 840);
+  assert.strictEqual(metrics.operations.revpar, 560);
 });
 
 runTest('13. Custom range property scope excludes other properties and preserves unavailable ratios as null', () => {

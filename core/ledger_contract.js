@@ -1,5 +1,5 @@
 /**
- * LEXBNB — DONEM DEFTERI SOZLESMESI (K-04, istemci tarafi)
+ * LEXBNB — DONEM DEFTERI SOZLESMESI (K-05, istemci tarafi)
  *
  * Sunucudaki `compute_month_close_snapshot` / `get_executive_dashboard_snapshot`
  * (phase45) ile AYNI formul. Finans ekrani, kokpit, aylik KPI tablosu ve
@@ -7,14 +7,22 @@
  * ekran kendi toplamini yapiyordu ve ayni ay icin farkli net kar raporluyordu
  * (CLAUDE.md 3.4).
  *
+ * K-05 (kullanici karari 09.12.2026): isletmenin performansi OTA komisyonu
+ * dusuldukten sonra kalan NET rezervasyon geliri uzerinden olculur. Komisyon
+ * gelirden duser; gider olarak ikinci kez dusulmez. Net kar sayisal olarak
+ * K-04 ile aynidir (komisyon yalniz gelir satirindan gider satirina degil,
+ * gelirin icine tasindi).
+ *
+ *   Brut rezervasyon   = brut - indirim (misafirin/OTA'nin uzerinden ödenen tutar)
+ *   Net rezervasyon    = brut rezervasyon - OTA komisyonu
  *   Brut Oda Geliri = brut - misafirden alinan temizlik ucreti
- *   Net Oda Geliri  = Brut Oda Geliri - indirim              ("konaklama cirosu")
+ *   Net Oda Geliri  = Brut Oda Geliri - indirim - OTA komisyonu   ("konaklama cirosu")
  *   Temizlik Geliri = misafirden alinan temizlik ucreti
  *   Diger Gelir     = elle girilen diger gelir (income_entries, phase97)
  *   Toplam Gelir    = Net Oda Geliri + Temizlik Geliri + Diger Gelir
  *   Sermaye girisi  = ortak/sermaye girisi; gelir DEGILDIR, kara girmez
- *   OPEX            = elle giderler + OTA komisyonu + odeme komisyonu
- *                     + YAPILMIS temizliklerin maliyeti
+ *   OPEX            = elle giderler + odeme (POS) komisyonu
+ *                     + YAPILMIS temizliklerin maliyeti   (OTA komisyonu YOK)
  *   Net Kar         = Toplam Gelir - OPEX - CAPEX
  *   ADR             = Net Oda Geliri / satilan gece
  *
@@ -93,7 +101,7 @@
     const incomeInScope = o.incomeInScope || expenseInScope;
 
     const out = {
-      grossRoomRevenue: 0, discount: 0, netRoomRevenue: 0, cleaningRevenue: 0, otherIncome: 0, capitalIn: 0, totalRevenue: 0,
+      grossBooking: 0, netBooking: 0, grossRoomRevenue: 0, discount: 0, netRoomRevenue: 0, cleaningRevenue: 0, otherIncome: 0, capitalIn: 0, totalRevenue: 0,
       otaCommission: 0, paymentCommission: 0, cleaningCost: 0, cleaningDebt: 0,
       manualOpex: 0, capex: 0, totalOpex: 0, operatingProfit: 0, netProfit: 0,
       soldNights: 0, bookingCount: 0, adr: null
@@ -107,6 +115,7 @@
       const nights = sayi(pay.nights);
       if (ratio <= 0 && nights <= 0) return;
       const a = bookingAmounts(b);
+      out.grossBooking += (a.gross - a.discount) * ratio;
       out.grossRoomRevenue += (a.gross - a.cleanFee) * ratio;
       out.discount += a.discount * ratio;
       out.cleaningRevenue += a.cleanFee * ratio;
@@ -115,7 +124,9 @@
       out.soldNights += nights;
       out.bookingCount += 1;
     });
-    out.netRoomRevenue = out.grossRoomRevenue - out.discount;
+    // K-05: OTA komisyonu gelirden duser (ciro = net konaklama).
+    out.netBooking = out.grossBooking - out.otaCommission;
+    out.netRoomRevenue = out.grossRoomRevenue - out.discount - out.otaCommission;
     (o.incomes || []).forEach(i => {
       if (!i || !incomeInScope(i)) return;
       const tur = String(i.type || i.incomeType || i.income_type || '').toUpperCase();
@@ -140,7 +151,7 @@
       if (!(t.paid || t.is_paid)) out.cleaningDebt += tutar;
     });
 
-    out.totalOpex = out.manualOpex + out.otaCommission + out.paymentCommission + out.cleaningCost;
+    out.totalOpex = out.manualOpex + out.paymentCommission + out.cleaningCost;
     out.operatingProfit = out.totalRevenue - out.totalOpex;
     out.netProfit = out.operatingProfit - out.capex;
     out.adr = out.soldNights > 0 ? out.netRoomRevenue / out.soldNights : null;

@@ -120,20 +120,21 @@ function run() {
   const blok = i === -1 ? '' : APP.slice(i, i + 6000);
 
   // K-04'ten beri finans toplamlari tek formulden gelir
-  // (core/ledger_contract.js). Ciro net konaklama, komisyon gider tarafinda:
-  // bunu formulun kendisi olcer (ledger_contract_tests); burada olculen,
-  // Finans ekraninin o formulu KULLANDIGI ve kendi toplamini yapmadigidir.
+  // (core/ledger_contract.js). K-05 (09.12.2026): ciro OTA komisyonu dusulmus
+  // net konaklamadir; komisyon gidere ikinci kez yazilmaz. Bunu formulun
+  // kendisi olcer (ledger_contract_tests); burada olculen, Finans ekraninin o
+  // formulu KULLANDIGI ve kendi toplamini yapmadigidir.
   const L = require('./ledger_contract.js');
   const tek = L.computePeriodLedger({ bookings: [{ gross: 10000, cleanFee: 1000, otaComm: 1500 }], bookingShare: () => ({ ratio: 1, nights: 2 }) });
   check(/computeFilterLedger\(\)/.test(blok) && /ciro = ledger\.netRoomRevenue/.test(blok)
       && /totalRevenue = ledger\.totalRevenue/.test(blok)
-      && tek.netRoomRevenue === 9000 && tek.totalRevenue === 10000,
+      && tek.netRoomRevenue === 7500 && tek.totalRevenue === 8500,
     '7. Finans modülü ciro ve toplam geliri kanonik defterden ayrı okur',
     'renderFinanceModule net konaklama cirosu ile toplam geliri ayirmiyor');
 
-  check(/totalOpex = ledger\.totalOpex/.test(blok) && tek.totalOpex === 1500 && tek.totalRevenue === 10000,
-    '8. Finans modülü dağıtım maliyetini gidere ekler',
-    'OTA komisyonu gider toplamina eklenmiyor ya da cirodan dusuluyor');
+  check(/totalOpex = ledger\.totalOpex/.test(blok) && tek.totalOpex === 0 && tek.otaCommission === 1500 && tek.netProfit === 8500,
+    '8. Finans modülü OTA komisyonunu gelirden düşer, gidere ikinci kez eklemez (K-05)',
+    'OTA komisyonu gidere de yaziliyor ya da kardan iki kez dusuyor');
 
   console.log('\n=============================================================================');
   console.log(`TEST SUMMARY: ${passed} / ${passed + failed} TESTS PASSED (${failed} FAILED)`);

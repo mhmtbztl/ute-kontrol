@@ -5639,8 +5639,8 @@ function renderFinanceModule() {
   // Rezervasyondan ve temizlik defterinden OTOMATIK gelen giderler de
   // kategorilere dusulur; yoksa halka grafiginin dilimleri toplam gideri
   // tutmaz.
-  const otomatikKomisyon = ledger.otaCommission + ledger.paymentCommission;
-  categoryTotals['Kredi Kartı / Komisyon'] = (categoryTotals['Kredi Kartı / Komisyon'] || 0) + otomatikKomisyon;
+  // K-05: OTA komisyonu gelirden duser; gider grafigine yalniz odeme (POS) komisyonu girer.
+  categoryTotals['Kredi Kartı / Komisyon'] = (categoryTotals['Kredi Kartı / Komisyon'] || 0) + ledger.paymentCommission;
   categoryTotals['Temizlik'] = (categoryTotals['Temizlik'] || 0) + ledger.cleaningCost;
   totalOpex = ledger.totalOpex;
   totalCapex = ledger.capex;
@@ -5649,7 +5649,6 @@ function renderFinanceModule() {
   // Kullanici ayni maliyeti bir de Gider Defteri'ne elle girerse iki kez
   // dusulur; bunu gizlemek yerine ekranda acikca gosteriyoruz.
   const otomatikParcalar = [];
-  if (ledger.otaCommission > 0) otomatikParcalar.push(`${Math.round(ledger.otaCommission).toLocaleString('tr-TR')} TL OTA komisyonu`);
   if (ledger.paymentCommission > 0) otomatikParcalar.push(`${Math.round(ledger.paymentCommission).toLocaleString('tr-TR')} TL ödeme komisyonu`);
   if (ledger.cleaningCost > 0) otomatikParcalar.push(`${Math.round(ledger.cleaningCost).toLocaleString('tr-TR')} TL yapılmış temizlik maliyeti`);
   let ortakNot = '';
@@ -8502,8 +8501,9 @@ function computeReservationRowEconomics(booking, cleaningTask, rangeStart, range
     tax: (Number(finance.taxTotal) || 0) * ratio,
     netRoomRevenue: ledger.netRoomRevenue,
     cleaningRevenue: ledger.cleaningRevenue,
-    commission, cleaning, cleaningCost,
-    remaining: ledger.totalRevenue - commission - cleaningCost
+    commission, otaCommission: ledger.otaCommission, cleaning, cleaningCost,
+    // K-05: toplam gelir OTA komisyonu dusulmus nettir; yalniz odeme komisyonu kalir.
+    remaining: ledger.totalRevenue - ledger.paymentCommission - cleaningCost
   };
 }
 
@@ -8709,8 +8709,8 @@ function openBookingDetailsPanel(bookingId) {
     ${detailHtml('İndirim', e.discount > 0 ? '− ' + tl(e.discount) : tl(0))}
     ${e.tax > 0 ? detailHtml('Vergi', '− ' + tl(e.tax)) : ''}
     ${detailHtml('Temizlik ücreti (misafirden, gelir)', tl(e.cleaningRevenue))}
-    ${detailHtml('Ciro (oda geliri, indirim sonrası)', e.cancelled ? '—' : tl(e.netRoomRevenue))}
-    ${detailHtml('OTA + ödeme komisyonu (gider)', e.commission > 0 ? '− ' + tl(e.commission) : tl(0))}
+    ${detailHtml('Ciro (net oda geliri, komisyon sonrası)', e.cancelled ? '—' : tl(e.netRoomRevenue))}
+    ${detailHtml('Komisyon (OTA + ödeme)', e.commission > 0 ? '− ' + tl(e.commission) : tl(0))}
     ${detailHtml('Temizlik maliyeti (personele, gider)', temizlikMaliyeti)}
     ${detailHtml('Kalan (tahmini)', e.cancelled ? '—' : tl(e.remaining))}
     ${detailHtml('Kaynak talep', lead ? (lead.guest || lead.guestName || lead.channel || 'Bağlı talep') : 'Bağlı talep yok')}
@@ -8799,7 +8799,7 @@ function renderManageBookingsTable() {
     summaryPill.innerHTML = `<dl class="lex-kpis lex-kpis--fox">`
       + kpi('Rezervasyon', `<strong>${rezSayisi}</strong>`, ek)
       + kpi('Satılan gece', escapeHtml(`${listSummary.soldNights} gece`))
-      + kpi('Ciro', escapeHtml(tl(listSummary.netRoomRevenue)), `Brüt ${tl(listSummary.gross)} · indirim sonrası oda geliri`, 'revenue')
+      + kpi('Ciro', escapeHtml(tl(listSummary.netRoomRevenue)), `Brüt ${tl(listSummary.gross)} · komisyon ve indirim sonrası`, 'revenue')
       + kpi('Kalan (tahmini)', escapeHtml(tl(listSummary.remaining)), `Kesintiler −${tl(listSummary.deductions)}`, 'income')
       + kpi('Tahsilat', escapeHtml(collectionTotal == null ? '—' : tl(collectionTotal)), 'Tarih aralığındaki tüm ödemeler', collectionTotal == null ? 'neutral' : 'income')
       + '</dl>';
@@ -19213,7 +19213,11 @@ function getUnpaidDirectBookings(data) {
       const bakiye = bakiyeler.get(String(b.id));
       if (!dueDate || !bakiye) return null;
       const platform = channelCollectionRule(b.channel).mode === 'NEXT_MONTH';
-      const kalan = Number(bakiye.remaining) - (platform ? (Number(b.otaComm) || 0) : 0);
+      // phase127 sonrasi bakiye zaten net (brut - indirim - OTA komisyonu); oncesinde
+      // platformun kestigi komisyon burada dusulur. Iki kez dusulmez.
+      const ota = Number(b.otaComm) || 0;
+      const netBakiye = Math.abs(Number(bakiye.amount_due) - ((Number(b.gross) || 0) - (Number(b.discount) || 0) - ota)) < 0.01;
+      const kalan = Number(bakiye.remaining) - (platform && !netBakiye ? ota : 0);
       if (!(kalan >= 1)) return null;
       return { id: b.id, guest: b.guest, villa: b.villa, checkOut: b.checkOut, dueDate, platform,
         channelName: getChannelDisplayName(b.channel), amountDue: Number(bakiye.amount_due), remaining: Math.round(kalan * 100) / 100 };

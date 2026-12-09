@@ -164,18 +164,19 @@ test('analysis package maps canonical range finance and STR metrics without expo
     maintenances: []
   });
 
+  // K-05: OTA komisyonu (200) gelirden duser, gidere eklenmez; kar ayni kalir.
   assert.deepStrictEqual(result.financials, {
-    financialRevenue: 2000,
-    roomRevenue: 1800,
+    financialRevenue: 1800,
+    roomRevenue: 1600,
     otherRevenue: 200,
-    operatingExpenses: 700,
-    totalExpenses: 1700,
+    operatingExpenses: 500,
+    totalExpenses: 1500,
     otaCommission: 200,
     investments: 1000,
     operatingProfit: 1300,
     netCashProfit: 300,
-    operatingMargin: 65,
-    netMargin: 15,
+    operatingMargin: 72.22,
+    netMargin: 16.67,
     marketingSpend: null,
     maintenanceExpenses: 500,
     cleaningExpenses: null,
@@ -190,9 +191,9 @@ test('analysis package maps canonical range finance and STR metrics without expo
     soldNights: 2,
     availableNights: 5,
     occupancy: 40,
-    adr: 900,
-    revpar: 360,
-    averageBookingValue: 2000,
+    adr: 800,
+    revpar: 320,
+    averageBookingValue: 1800,
     guestCount: null,
     alos: null,
     leadTime: null,

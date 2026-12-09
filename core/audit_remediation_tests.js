@@ -23,16 +23,16 @@ test('browser HTML boundary strips executable markup and dangerous URLs', () => 
   assert.match(html, /Content-Security-Policy/);
 });
 
-test('canonical finance treats cleaning fee as revenue and OTA as OPEX', () => {
+test('canonical finance treats cleaning fee as revenue and nets OTA out of revenue (K-05)', () => {
   const metrics = computeFinancialMetrics({
     year: 2026, month: 9,
     properties: [{ id: 'p1', activationDate: '2026-09-01' }],
     bookings: [{ id: 'b1', propertyId: 'p1', checkIn: '2026-09-01', checkOut: '2026-09-03', grossAmount: 12000, cleaningFee: 2000, otaCommission: 1500, discount: 1000 }]
   });
-  assert.strictEqual(metrics.financial.revenue, 11000);
-  assert.strictEqual(metrics.operations.roomRevenue, 9000);
+  assert.strictEqual(metrics.financial.revenue, 9500);
+  assert.strictEqual(metrics.operations.roomRevenue, 7500);
   assert.strictEqual(metrics.operations.cleaningRevenue, 2000);
-  assert.strictEqual(metrics.financial.operatingExpenses, 1500);
+  assert.strictEqual(metrics.financial.operatingExpenses, 0);
   assert.strictEqual(metrics.financial.operatingProfit, 9500);
   assert.strictEqual(metrics.reconciliation.hasWarning, false);
 });

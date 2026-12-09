@@ -38,18 +38,30 @@ const input = { amount:12200,cleanFee:1000,discount:0,commission:1500,paymentCom
       saved = must(await client.rpc('save_booking_finance',{p_booking:booking,p_input:saved.financial_details.input,p_booking_id:saved.id}));
       assert.equal(saved.financial_details.result.vat,1220);
     });
-    await check('Server reports exclude tax and commission never lowers ADR base',async () => {
+    await check('phase127: net amount, rate and entry mode are stored separately (trigger, not client)',async () => {
+      const row = must(await client.from('bookings').select('gross_amount,discount,ota_commission,net_booking_amount,commission_rate,amount_entry_mode').eq('id',saved.id).single());
+      assert.equal(Number(row.net_booking_amount),Number(row.gross_amount)-Number(row.discount)-1500);
+      assert.equal(Number(row.commission_rate),Math.round(1500/(Number(row.gross_amount)-Number(row.discount))*100000)/1000);
+      assert.equal(row.amount_entry_mode,'GROSS','komisyonu olan eski bicim kayit brut sayilir');
+      saved = must(await client.rpc('save_booking_finance',{p_booking:booking,p_input:{...saved.financial_details.input,entryMode:'NET',commissionMode:'rate',commissionRate:'12.5'},p_booking_id:saved.id}));
+      const net = must(await client.from('bookings').select('ota_commission,commission_rate,amount_entry_mode').eq('id',saved.id).single());
+      assert.equal(net.amount_entry_mode,'NET'); assert.equal(Number(net.commission_rate),12.5); assert.equal(Number(net.ota_commission),1500,'giris yontemi tutari degistirmez');
+    });
+    await check('Server reports exclude tax; K-05 nets OTA commission out of revenue, not into OPEX',async () => {
       const r = must(await client.rpc('compute_month_close_snapshot',{p_tenant_id:tenant,p_year:2031,p_month:1}));
-      assert.equal(Number(r.roomRevenue),11200); assert.equal(Number(r.cleaningRevenue),1000); assert.equal(Number(r.adr),2800);
+      assert.equal(Number(r.roomRevenue),11200-1500); assert.equal(Number(r.cleaningRevenue),1000); assert.equal(Number(r.adr),(11200-1500)/4);
+      assert.equal(Number(r.otaCommission),1500); assert.equal(Number(r.totalOpex),100,'OPEX yalniz POS komisyonu');
       const e = must(await client.rpc('get_executive_dashboard_snapshot',{p_tenant_id:tenant,p_target_month:'2031-01'}));
-      assert.equal(Number(e.room_revenue),11200); assert.equal(Number(e.total_revenue),12200);
+      assert.equal(Number(e.room_revenue),11200-1500); assert.equal(Number(e.total_revenue),12200-1500);
+      const bal = must(await client.from('booking_payment_balances').select('amount_due').eq('booking_id',saved.id).single());
+      assert.equal(Number(bal.amount_due),13644-1500,'tahsil edilecek = beklenen net gelir');
     });
     await check('Expense transfer is idempotent and included exactly once in ledger',async () => {
       const args = {p_booking_id:saved.id,p_tenant_id:tenant,p_date:'2031-01-05'};
       assert.equal(must(await client.rpc('post_booking_extra_expenses',args)),2);
       assert.equal(must(await client.rpc('post_booking_extra_expenses',args)),0);
       const r = must(await client.rpc('compute_month_close_snapshot',{p_tenant_id:tenant,p_year:2031,p_month:1}));
-      assert.equal(Number(r.manualOpex),400); assert.equal(Number(r.totalOpex),2000);
+      assert.equal(Number(r.manualOpex),400); assert.equal(Number(r.totalOpex),500); // K-05: 400 elle + 100 POS; OTA gelirden dustu
     });
     await check('Posted expense cannot be silently removed or repriced in reservation',async () => {
       const r = await client.rpc('save_booking_finance',{p_booking:booking,p_input:{...input,extras:[]},p_booking_id:saved.id});

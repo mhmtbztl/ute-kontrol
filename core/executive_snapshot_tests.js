@@ -97,8 +97,9 @@ async function run() {
     }
 
     // Villa A — 04-28 -> 05-03: 5 gece. Brut 50.000, indirim 5.000.
-    //   Taninan gelir 45.000 / 5 = 9.000/gece  ->  Nisan 27.000, Mayis 18.000
-    //   OTA komisyonu 7.500 -> Nisan payi 4.500 (GELIRDEN DUSULMEZ, GIDER)
+    //   K-05 (phase127): OTA komisyonu 7.500 GELIRDEN DUSER, gider degildir.
+    //   Taninan net gelir (45.000 - 7.500) / 5 = 7.500/gece -> Nisan 22.500, Mayis 15.000
+    //   Komisyonun Nisan payi 4.500 bilgi olarak ayri doner.
     const { error: b1e } = await owner.client.from('bookings').insert({
       tenant_id: TID, property_id: mulkler.a, booking_code: 'EXS-1', guest_name: 'Misafir 1',
       check_in: '2026-04-28', check_out: '2026-05-03',
@@ -137,10 +138,10 @@ async function run() {
     const { data: nisan, error: ne } = await anlik(owner.client, TID, '2026-04');
     if (ne) throw new Error('Nisan anlik goruntu: ' + ne.message);
 
-    check(para(nisan.total_revenue, 30000),
-      '1. Nisan cirosu gece bazinda 30.000 TL (27.000 + 3.000)',
+    check(para(nisan.total_revenue, 25500),
+      '1. Nisan geliri gece bazinda 25.500 TL (22.500 net + 3.000)',
       'total_revenue=' + nisan.total_revenue +
-      ' — 85.000 ise tahakkuk yok, tutarin tamami giris ayina yazilmis');
+      ' — tutarin tamami giris ayina yazildiysa tahakkuk yok');
 
     check(Number(nisan.booked_nights) === 6,
       '2. booked_nights GECE sayar (3 + 3 = 6)',
@@ -150,8 +151,8 @@ async function run() {
     const { data: mayis, error: me } = await anlik(owner.client, TID, '2026-05');
     if (me) throw new Error('Mayis anlik goruntu: ' + me.message);
 
-    check(para(mayis.total_revenue, 49000),
-      '3. Mayis cirosu 49.000 TL (18.000 + 31.000)',
+    check(para(mayis.total_revenue, 46000),
+      '3. Mayis geliri 46.000 TL (15.000 net + 31.000)',
       'total_revenue=' + mayis.total_revenue +
       ' — 0 ise giris ayi disindaki aylar hic gorunmuyor');
 
@@ -167,19 +168,19 @@ async function run() {
       'revenue=' + haziran.total_revenue + ' nights=' + haziran.booked_nights);
 
     const toplam = Number(nisan.total_revenue) + Number(mayis.total_revenue) + Number(haziran.total_revenue);
-    check(para(toplam, 80000),
-      '6. Aylik cirolarin toplami gercek ciroya esit (cift sayim yok)',
-      'toplam=' + toplam + ' (beklenen 80.000 = 45.000 + 35.000)');
+    check(para(toplam, 72500),
+      '6. Aylik gelirlerin toplami gercek net gelire esit (cift sayim yok)',
+      'toplam=' + toplam + ' (beklenen 72.500 = 37.500 + 35.000)');
 
     // -----------------------------------------------------------------------
     console.log('\n--- 2. USALI SINIFLANDIRMASI (CLAUDE.md 3.4) ---');
     check(para(nisan.manual_opex, 9000) && para(nisan.ota_commission, 4500)
-          && para(nisan.operating_expenses, 13500),
-      '7. OPEX elle gideri ve OTA komisyonunu ayri ve toplu verir',
+          && para(nisan.operating_expenses, 9000),
+      '7. K-05: OTA komisyonu ayri doner ama OPEX e eklenmez (gelirden dustu)',
       'manual_opex=' + nisan.manual_opex + ' ota=' + nisan.ota_commission +
       ' operating_expenses=' + nisan.operating_expenses);
 
-    check(para(nisan.capex, 6000) && para(nisan.total_expenses, 19500),
+    check(para(nisan.capex, 6000) && para(nisan.total_expenses, 15000),
       '8. CAPEX OPEX disinda kalir, toplam gider ikisini de kapsar',
       'total_expenses=' + nisan.total_expenses +
       ' capex=' + nisan.capex);
@@ -188,17 +189,17 @@ async function run() {
       '9. Faaliyet kari CAPEX oncesi, net nakit kari CAPEX sonrasidir',
       'operating_profit=' + nisan.operating_profit + ' net_profit=' + nisan.net_profit);
 
-    check(para(nisan.room_revenue, 27000),
-      '10. Oda geliri temizlik gelirini dislar (24.000 + 3.000)',
+    check(para(nisan.room_revenue, 22500),
+      '10. Oda geliri (ciro) temizlik gelirini ve komisyonu dislar (19.500 + 3.000)',
       'room_revenue=' + nisan.room_revenue);
 
-    check(!para(nisan.total_revenue, 25500),
-      '11. Komisyon CIRODAN DUSULMEZ (ciro brut tabanli kalir)',
-      'total_revenue=' + nisan.total_revenue + ' — 25.500 ise komisyon gelirden dusulmus');
+    check(para(nisan.total_revenue, 25500) && para(nisan.operating_profit, 16500),
+      '11. K-05: komisyon gelirden BIR KEZ duser; faaliyet kari K-04 ile ayni (16.500)',
+      'total_revenue=' + nisan.total_revenue + ' operating_profit=' + nisan.operating_profit);
 
     // -----------------------------------------------------------------------
     console.log('\n--- 3. IPTAL VE DOLULUK ---');
-    check(para(mayis.total_revenue, 49000) && Number(mayis.booked_nights) === 33,
+    check(para(mayis.total_revenue, 46000) && Number(mayis.booked_nights) === 33,
       '11. Iptal edilmis rezervasyon ciroya da geceye de girmez',
       'revenue=' + mayis.total_revenue + ' nights=' + mayis.booked_nights);
 
@@ -229,7 +230,7 @@ async function run() {
     const { data: sadeceA, error: ae } = await anlik(owner.client, TID, '2026-04', mulkler.a);
     if (ae) throw new Error('mulk filtresi: ' + ae.message);
 
-    check(para(sadeceA.total_revenue, 27000) && Number(sadeceA.booked_nights) === 3
+    check(para(sadeceA.total_revenue, 22500) && Number(sadeceA.booked_nights) === 3
           && Number(sadeceA.available_nights) === 30,
       '16. Tek mulk suzuldugunde hem ciro hem payda o mulke daralir',
       'revenue=' + sadeceA.total_revenue + ' nights=' + sadeceA.booked_nights +
