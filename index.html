@@ -17,7 +17,7 @@
   <meta http-equiv="Expires" content="0">
   <!-- Gece/Gunduz: tema stil sayfasindan once secilir (yanip sonme olmaz); yazi tipi sistemindir -->
   <script src="core/theme.js?v=81e24fd9"></script>
-  <link rel="stylesheet" href="style.css?v=96049e17">
+  <link rel="stylesheet" href="style.css?v=d4304470">
   <link rel="stylesheet" href="analytics.css?v=35127907">
   <script src="supabase.umd.js?v=3810661a"></script>
   <script src="core/xlsx_import_worker.js?v=b0939d47"></script>
@@ -2415,8 +2415,15 @@
             <input type="hidden" id="resCheckIn">
             <input type="hidden" id="resCheckOut">
           </div>
-          <div class="form-group">
-            <label for="resGross">Brüt tutar (₺)</label>
+          <div class="form-group booking-amount-group">
+            <div class="lex-chips booking-entry-mode" role="group" aria-label="Tutar türü">
+              <button type="button" class="lex-tab is-selected" data-entry-mode="NET" aria-pressed="true" data-onclick="setBookingEntryMode('NET')">Net</button>
+              <button type="button" class="lex-tab" data-entry-mode="GROSS" aria-pressed="false" data-onclick="setBookingEntryMode('GROSS')">Brüt</button>
+            </div>
+            <small id="resEntryModeNote" class="field-note" role="status"></small>
+            <label for="resNetAmount">Net tutar — size kalan (₺)</label>
+            <input type="number" step="0.01" min="0" inputmode="decimal" id="resNetAmount" placeholder="Örn: 34000" data-oninput="handleBookingNetAmountInput()">
+            <label for="resGross">Brüt tutar — misafirin ödediği (₺)</label>
             <input type="number" step="0.01" inputmode="decimal" id="resGross" placeholder="Örn: 40000" required data-oninput="handleBookingGrossFinanceInput()">
             <small id="resGrossExplanation" class="field-note">Temizlik geliri bu tutara dahildir. İndirim ayrıca düşülür.</small>
             <small id="resPriceCalendarHint" class="field-note" data-lx-style="display:none"></small>
@@ -2481,7 +2488,7 @@
             <div class="form-group">
               <label for="resCommission">OTA Komisyonu (₺)</label>
               <input type="number" step="0.01" inputmode="decimal" id="resCommission" min="0" placeholder="Otomatik veya Manuel" data-oninput="syncRateFromCommission()">
-              <small class="field-note">Oran ve tutar birbirini günceller; hangisini yazarsanız diğeri hesaplanır.</small>
+              <small class="field-note">Oran ve tutar birbirini günceller. Kanalın gerçek kesintisi farklıysa tutarı buraya yazın; net girişte net tutar aynı kalır, brüt ve oran yeniden hesaplanır.</small>
             </div>
             <div class="form-group">
               <label for="resPaymentCommission">Ödeme Komisyonu — POS / Sanal POS (₺)</label>
@@ -2537,6 +2544,7 @@
           <div class="preview-section">Kesintiler</div>
           <div class="preview-item"><span>OTA Komisyonu <em id="prevCommissionRate">—</em>:</span><strong id="prevCommission" class="text-negative">—</strong></div>
           <div class="preview-item"><span>Ödeme Komisyonu:</span><strong id="prevPaymentCommission" class="text-negative">—</strong></div>
+          <div class="preview-item highlight"><span>Net rezervasyon geliri (OTA komisyonu sonrası):</span><strong id="prevNetBooking">—</strong></div>
           <div class="preview-item highlight"><span>2. OTA/POS kesintisi sonrası kalan:</span><strong id="prevNetAfterCommission">—</strong></div>
           <div class="preview-item"><span>Platformun tahsil ettiği vergi:</span><strong id="prevPlatformTax" class="text-negative">—</strong></div>
           <div class="preview-item"><span>İşletmenin tahsilatından ayrılan vergi karşılığı:</span><strong id="prevBusinessTax" class="text-negative">—</strong></div>
@@ -2549,8 +2557,8 @@
           <div class="preview-item highlight"><span>4. Temizlik maliyeti sonrası kalan:</span><strong id="prevAfterCleaning">—</strong></div>
           <div class="preview-item"><span>Diğer giderler:</span><strong id="prevOtherExpenses" class="text-negative">—</strong></div>
           <div class="preview-item highlight"><span>5. Diğer giderler sonrası kalan:</span><strong id="prevAfterExtras">—</strong></div>
-          <div class="preview-item"><span>Vergi ve temizlik geliri hariç net oda geliri (ADR tabanı):</span><strong id="prevNetRevenue">—</strong></div>
-          <div class="preview-item"><span>ADR (komisyon düşülmez):</span><strong id="prevNightlyNet">—</strong></div>
+          <div class="preview-item"><span>Vergi, temizlik geliri ve OTA komisyonu hariç net oda geliri (ADR tabanı):</span><strong id="prevNetRevenue">—</strong></div>
+          <div class="preview-item"><span>ADR (komisyon sonrası):</span><strong id="prevNightlyNet">—</strong></div>
           <div class="preview-item preview-total"><span>Tüm Kesintiler Sonrası Kalan <small>· Tahmini</small></span><strong id="prevNetToUs">—</strong></div>
           <p class="field-note">Rezervasyon gelirinden tanımlanan komisyon, vergi ve giderler düşüldükten sonra kalan tahmini tutar. Bankaya yatan tutar veya muhasebesel net kâr değildir.</p>
           <p id="resFinanceCompleteness" class="field-note"></p>
@@ -3530,7 +3538,7 @@
           <label>Villa<select id="quickBookingVilla" required></select></label>
           <label>Misafir adı<input id="quickBookingGuest" required autocomplete="name"></label>
           <div class="quick-booking-dates"><label>Giriş tarihi<input id="quickBookingCheckIn" type="date" required></label><label>Çıkış tarihi<input id="quickBookingCheckOut" type="date" required></label></div>
-          <label>Brüt tutar (₺)<input id="quickBookingGross" type="number" inputmode="decimal" min="0" step="0.01" required></label>
+          <label><span id="quickBookingAmountLabel">Net tutar — size kalan (₺)</span><input id="quickBookingGross" type="number" inputmode="decimal" min="0" step="0.01" required></label>
           <label>Alınan kapora (₺)<input id="quickBookingDeposit" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Alınmadıysa boş"></label>
           <label>Kişi sayısı<input id="quickBookingPax" type="number" inputmode="numeric" min="1" step="1" required></label>
           <label>Rezervasyon kanalı<select id="quickBookingChannel" required data-onchange="syncQuickBookingDepositVisibility()"><option value="WHATSAPP">WhatsApp</option><option value="AIRBNB">Airbnb</option><option value="BOOKING">Booking.com</option><option value="INSTAGRAM">Instagram</option><option value="WEBSITE">Web sitesi</option><option value="REPEAT">Tekrar misafir</option><option value="PHONE">Telefon</option></select></label>
@@ -3591,9 +3599,9 @@
   <script src="core/mobile_shell.js?v=8979ea0a"></script>
   <script src="core/notification_feed.js?v=941306f6"></script>
   <script src="core/command_search.js?v=1b9dbcc9"></script>
-  <script src="core/action_dispatch.js?v=ee8d1519"></script>
-  <script src="core/booking_finance.js?v=338de73f"></script>
-  <script src="core/booking_finance_ui.js?v=9b3127c9"></script>
+  <script src="core/action_dispatch.js?v=a90c2873"></script>
+  <script src="core/booking_finance.js?v=08717440"></script>
+  <script src="core/booking_finance_ui.js?v=9645bf0a"></script>
   <script src="core/permission_matrix.js?v=e3a3cef2"></script>
   <script src="core/tenant_backup_export.js?v=5aadcdb1"></script>
   <script src="core/ui_dialog.js?v=ba104c37"></script>
@@ -3601,7 +3609,7 @@
   <script src="core/lex_ui.js?v=d7b70a28"></script>
   <script src="core/color_picker.js?v=8457ca4c"></script>
   <script src="core/task_page.js?v=83a423dc"></script>
-  <script src="app.js?v=36a535b8"></script>
+  <script src="app.js?v=f2a65d3a"></script>
   <script src="core/property_analysis_context_ui.js?v=cac26629"></script>
   <script src="core/marketing_ui.js?v=18887ae8"></script>
 </body>

@@ -248,7 +248,11 @@ Eski kayıt kanıttan işaretlenir, tutarı değişmez: komisyon > 0 → GROSS, 
 NET (77 Excel özeti), OTA kanalında komisyon 0 → NULL (dönüştürülmez). Tahsil edilecek
 (`booking_payment_balances.amount_due`) = beklenen net gelir. Kapatılmış ayların kayıtlı
 kapanışı değişmez; sunucu kapanışı `schemaVersion` 6. Bu karardan önce girilen aylık
-hedefler artık net ciroyla kıyaslanır. Ağı `ledger_contract_tests` (K-05),
+hedefler artık net ciroyla kıyaslanır. **Form (b):** tutar "Net | Brüt" seçilerek girilir, varsayılan Net; kanal başına
+varsayılan Ayarlar → Kanallar'da (`tenant_settings.booking_entry_modes`, göç yok). Net girişte net sabittir, brüt kanal
+oranından `BookingFinance.amountFromNet` ile bulunur (komisyon bir kez); komisyon tutarı elle düzeltilince net yine sabit,
+brüt ve oran yeniden hesaplanır. Yöntemi bilinmeyen eski kayıt belirsiz açılır, `entryMode` gönderilmez (tetikleyici kanıttan
+çıkarımı korur); kullanıcı seçince yazılır. Ağı `booking_entry_mode_tests`, tarayıcı kapısı. Ağı `ledger_contract_tests` (K-05),
 `usali_revenue_treatment_tests` 7–8, `executive_snapshot_tests`, `booking_finance_live_tests`.
 
 K-04 sözleşmesi (kullanıcı kararı 23–25 Eylül 2026; phase45) — **OTA satırları K-05 ile değişti**:

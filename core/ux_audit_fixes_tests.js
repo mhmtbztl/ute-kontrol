@@ -161,7 +161,9 @@ function fakeDom() {
   await test('U-07 Tutar girilmeden onizleme kalan hesaplamaz', () => {
     const src = read('core/booking_finance_ui.js');
     const govde = functionBody(src, 'function renderBookingFinancePreview(');
-    const bos = govde.indexOf("String(financeValue('resGross')).trim() === ''");
+    // K-05: bos denetimi secili giris yonteminin alanina bakar (Net: resNetAmount).
+    assert.match(govde, /const tutarAlani = bookingEntryMode === 'NET' \? 'resNetAmount' : 'resGross';/);
+    const bos = govde.indexOf("String(financeValue(tutarAlani)).trim() === ''");
     assert.ok(bos > 0 && bos < govde.indexOf('readExtendedBookingEconomics()'), 'bos tutar kontrolu hesaptan once');
     assert.match(govde, /Rezervasyon tutarını girince kalan tutar hesaplanır\./);
   });
@@ -327,11 +329,15 @@ function fakeDom() {
 
   await test('U-16 Iki rezervasyon formu ayni etiketleri kullanir; hizli form neyin sonra girilecegini soyler', () => {
     const hizli = INDEX.slice(INDEX.indexOf('id="quickBookingForm"'), INDEX.indexOf('</form>', INDEX.indexOf('id="quickBookingForm"')));
-    for (const [tam, hiz] of [['resVilla', 'quickBookingVilla'], ['resGross', 'quickBookingGross'], ['resPax', 'quickBookingPax'], ['resChannel', 'quickBookingChannel'], ['resGuest', 'quickBookingGuest'], ['resDeposit', 'quickBookingDeposit']]) {
+    for (const [tam, hiz] of [['resVilla', 'quickBookingVilla'], ['resPax', 'quickBookingPax'], ['resChannel', 'quickBookingChannel'], ['resGuest', 'quickBookingGuest'], ['resDeposit', 'quickBookingDeposit']]) {
       const ad = (INDEX.match(new RegExp(`<label for="${tam}">([^<]+)</label>`)) || [])[1];
       assert.ok(ad, tam);
       assert.ok(new RegExp(`<label>${ad.replace(/[()₺]/g, m => '\\' + m)}<(input|select) id="${hiz}"`).test(hizli), `${hiz} etiketi "${ad}" olmali`);
     }
+    // K-05: hizli formun tutar etiketi kanalin giris yontemini (varsayilan Net) izler.
+    const netAd = (INDEX.match(/<label for="resNetAmount">([^<]+)<\/label>/) || [])[1];
+    assert.ok(netAd && hizli.includes(`<span id="quickBookingAmountLabel">${netAd}</span><input id="quickBookingGross"`), 'hizli tutar etiketi Net alaninin adi');
+    assert.match(APP, /Brüt tutar — misafirin ödediği \(₺\)' : 'Net tutar — size kalan \(₺\)'/);
     assert.match(hizli, /Temizlik ücreti ve maliyeti, komisyon ve vergi sonra eklenir/);
   });
 

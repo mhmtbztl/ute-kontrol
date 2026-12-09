@@ -214,6 +214,7 @@ async function main() {
         openBookingModal();
         document.getElementById('resVilla').value = villaKey;
         document.getElementById('resGuest').value = 'Tur Misafiri A';
+        setBookingEntryMode('GROSS');
         document.getElementById('resGross').value = '30000';
         document.getElementById('resPax').value = '2';
         refreshBookingChannelDropdown('WHATSAPP');

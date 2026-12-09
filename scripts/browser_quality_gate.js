@@ -95,6 +95,7 @@ async function assertBookingFinance(page, mobile) {
     appData.tenantSettings = { ...appData.tenantSettings, booking_tax_profiles: [{ name:'Test profile', dateBasis:'checkIn', validFrom:'2020-01-01',validTo:'2040-12-31',
       vat:{rate:10,room:true,cleaning:true,includesOther:false}, accommodation:{rate:2,room:true,cleaning:false,includesOther:false} }] };
     openBookingModal();
+    setBookingEntryMode('GROSS');
     setResDateRange('2031-01-01','2031-01-05');
   });
   await page.fill('#resGuest','Finance browser');
@@ -738,6 +739,14 @@ async function main() {
       });
       await page.evaluate(() => { appData.tenantSettings = {}; switchTab('reservations'); openBookingModal(); });
       await page.selectOption('#resChannel', 'AIRBNB');
+      // K-05: yeni kayit varsayilan Net girer; net sabit, brut ve komisyon kanal oranindan.
+      await page.fill('#resNetAmount', '10000');
+      const netGiris = await page.evaluate(() => ({ gross: document.getElementById('resGross').value, comm: document.getElementById('resCommission').value,
+        grossReadOnly: document.getElementById('resGross').readOnly, net: document.getElementById('prevNetBooking').textContent,
+        mode: readExtendedBookingEconomics().financeInput.entryMode }));
+      assert(netGiris.gross === '11764.71' && netGiris.comm === '1764.71' && netGiris.grossReadOnly && /10\.000,00/.test(netGiris.net) && netGiris.mode === 'NET',
+        'Net giris: ' + JSON.stringify(netGiris));
+      await page.evaluate(() => setBookingEntryMode('GROSS'));
       await page.fill('#resGross', '40000');
       await page.fill('#resDiscount', '2500');
       await page.fill('#resCommissionRate', '15.5');

@@ -94,5 +94,33 @@
       platformTax, businessLiability, businessTaxCash, commission, paymentCommission: payment,
       cleanCost, otherExpenses, afterCommission, afterTax, afterCleaning, remaining: money(afterCleaning - otherExpenses) };
   }
-  return { calculate, validateProfile, money };
+  // K-05: komisyonun matrahi kanal ayarina gore secilir (brut, vergi haric, oda).
+  function commissionBase(result, basis) {
+    return basis === 'room' ? result.netRoomRevenue : basis === 'excluding_tax' ? money(result.gross - result.taxTotal) : result.gross;
+  }
+  // Net girisi (K-05): kanal komisyonu dusuldukten sonra kalan tutar verilir,
+  // rezervasyon tutari (input.amount) bulunur. Brut = misafir toplami - indirim;
+  // net = brut - OTA komisyonu. Hesap her vergi/matrah secenegi icin dogrusal
+  // oldugundan iki noktadan egim alinir, sonra kurus kurus duzeltilir.
+  function amountFromNet(input, targetNet, rate) {
+    const net = amount(targetNet, 'Net tutar');
+    const r = Number(rate);
+    if (!Number.isFinite(r) || r < 0 || r >= 100) throw new Error('Komisyon oranı 0–100 arasında olmalı.');
+    const netAt = a => {
+      const res = calculate({ ...input, amount: a, commission: 0 });
+      return money(res.gross - money(commissionBase(res, input.commissionBasis) * r / 100));
+    };
+    const a1 = money(net + Number(input.discount || 0) + Number(input.cleanFee || 0));
+    const a2 = money(a1 + 10000);
+    const f1 = netAt(a1), slope = (netAt(a2) - f1) / (a2 - a1);
+    if (!(slope > 0)) throw new Error('Net tutardan brüt tutar hesaplanamadı.');
+    let a = money(a1 + (net - f1) / slope);
+    for (let i = 0; i < 4; i++) {
+      const f = netAt(a);
+      if (f === net) break;
+      a = money(a + (net - f) / slope);
+    }
+    return amount(a, 'Rezervasyon tutarı');
+  }
+  return { calculate, validateProfile, money, amount, commissionBase, amountFromNet };
 }));

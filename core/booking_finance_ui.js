@@ -3,6 +3,9 @@
 let bookingFinanceDraft = null;
 let bookingFinanceCommissionMode = 'rate';
 let bookingCleaningIsManual = false;
+// K-05 tutar girisi: 'NET' (kanal kesintisinden sonra kalan, varsayilan), 'GROSS'
+// (misafirin odedigi) ya da null (eski kayit, belirsiz: tutar donusturulmez).
+let bookingEntryMode = 'NET';
 const financeEl = id => document.getElementById(id);
 const financeValue = id => financeEl(id)?.value ?? '';
 const financeSet = (id, value) => { if (financeEl(id)) financeEl(id).value = value ?? ''; };
@@ -60,9 +63,50 @@ function initBookingFinanceForm(booking) {
   financeEl('resExtraRows').innerHTML = extras.map(bookingExtraRowHtml).join('');
   financeEl('resPostExpenses').hidden = !(booking && extras.length && canManageTenantRole(activeTenant?.role));
   financeSet('resExpensePostDate','');
+  // Kayitli rezervasyon kendi giris yontemiyle acilir; bilinmiyorsa (eski kayit)
+  // belirsiz kalir ve tutar donusturulmez. Net alani mevcut rakamdan doldurulur.
+  financeSet('resNetAmount','');
+  if (booking) {
+    bookingEntryMode = 'GROSS';
+    try { readExtendedBookingEconomics(); } catch (_) { /* onizleme hatayi gosterir */ }
+    const kayitli = String(bookingFinanceDraft?.entryMode || booking.amountEntryMode || '').toUpperCase();
+    bookingEntryMode = ['NET','GROSS'].includes(kayitli) ? kayitli : null;
+  } else {
+    bookingEntryMode = bookingChannelEntryMode(financeValue('resChannel'));
+  }
+  applyBookingEntryModeUi();
   if (!booking) handleBookingPropertyFinanceChange();
   toggleBookingFinanceSections();
 }
+
+/** Kanalin varsayilan giris yontemi (Ayarlar → Kanallar); ayar yoksa Net. */
+function bookingChannelEntryMode(channel) {
+  const ayar = (typeof appData !== 'undefined' && appData.tenantSettings?.booking_entry_modes) || {};
+  return ayar[String(channel || '').toUpperCase()] === 'GROSS' ? 'GROSS' : 'NET';
+}
+function applyBookingEntryModeUi() {
+  const net = bookingEntryMode === 'NET';
+  document.querySelectorAll('[data-entry-mode]').forEach(btn => { const on = btn.dataset.entryMode === bookingEntryMode; btn.setAttribute('aria-pressed', String(on)); btn.classList.toggle('is-selected', on); });
+  const netEl = financeEl('resNetAmount'), grossEl = financeEl('resGross');
+  if (netEl) { netEl.readOnly = !net; netEl.required = net; }
+  if (grossEl) { grossEl.readOnly = net; grossEl.required = !net; }
+  financeText('resEntryModeNote', bookingEntryMode === null
+    ? 'Bu kaydın tutarının net mi brüt mü girildiği bilinmiyor. Tutar değiştirilmedi; doğru olanı seçin.'
+    : net ? 'Kanal komisyonu düştükten sonra size kalan tutarı yazın. Brüt tutar kanal oranından hesaplanır.'
+      : 'Misafirin ödediği, kanalın komisyonu kestiği tutarı yazın. Net tutar kanal oranından hesaplanır.');
+}
+/** Kullanici secimi: rakamlar korunur, yalniz hangi tutarin sabit kalacagi degisir. */
+function setBookingEntryMode(mode) {
+  if (mode !== 'NET' && mode !== 'GROSS') return;
+  bookingEntryMode = mode;
+  applyBookingEntryModeUi();
+  calculateLivePreview();
+}
+/** Disaridan gelen tutar (hizli rezervasyon) secili yontemin alanina yazilir. */
+function setBookingEntryAmount(value) {
+  financeSet(bookingEntryMode === 'NET' ? 'resNetAmount' : 'resGross', value);
+}
+function handleBookingNetAmountInput() { calculateLivePreview(); }
 
 function fillBookingTaxProfileOptions() {
   const profiles = appData.tenantSettings?.booking_tax_profiles || [];
@@ -180,14 +224,44 @@ function readExtendedBookingEconomics() {
     nights: calculateNightsBetween(financeValue('resCheckIn'),financeValue('resCheckOut')), tax, extras,
     commissionMode: bookingFinanceCommissionMode, commissionRate: financeValue('resCommissionRate'),
     commissionBasis: bookingFinanceDraft?.commissionBasis || appData.tenantSettings?.booking_commission_bases?.[financeValue('resChannel')] || 'gross' };
-  let result = BookingFinance.calculate(input);
-  if (bookingFinanceCommissionMode === 'rate') {
-    const base = input.commissionBasis === 'room' ? result.netRoomRevenue : input.commissionBasis === 'excluding_tax' ? result.gross-result.taxTotal : result.gross;
+  const money = BookingFinance.money;
+  const formRate = () => {
     const rate = input.commissionRate === '' ? getChannelCommissionRate(financeValue('resChannel')) : Number(input.commissionRate);
     if (!Number.isFinite(rate) || rate < 0 || rate > 100) throw new Error('Komisyon oranı 0–100 arasında olmalı.');
-    input.commission = BookingFinance.money(base*rate/100); input.commissionRate = rate;
+    return rate;
+  };
+  if (bookingEntryMode) input.entryMode = bookingEntryMode;
+  let result;
+  if (bookingEntryMode === 'NET') {
+    // Net sabittir; komisyon bir kez, brutu bulmak icin kullanilir (ikinci kez dusulmez).
+    const net = BookingFinance.amount(financeValue('resNetAmount') || 0, 'Net tutar');
+    input.netAmount = net;
+    if (bookingFinanceCommissionMode === 'rate') {
+      const rate = formRate();
+      input.amount = BookingFinance.amountFromNet(input, net, rate);
+      input.commission = money(BookingFinance.calculate({ ...input, commission: 0 }).gross - net);
+      input.commissionRate = rate;
+    } else {
+      // Gercek kanal kesintisi elle duzeltildi: net ayni kalir, brut ve oran yeniden bulunur.
+      const kesinti = BookingFinance.amount(input.commission, 'OTA komisyonu');
+      input.amount = BookingFinance.amountFromNet(input, money(net + kesinti), 0);
+      input.commission = kesinti;
+      const base = BookingFinance.commissionBase(BookingFinance.calculate({ ...input, commission: 0 }), input.commissionBasis);
+      input.commissionRate = base > 0 ? Number((kesinti / base * 100).toFixed(2)) : '';
+      financeSet('resCommissionRate', input.commissionRate);
+    }
     result = BookingFinance.calculate(input);
-    financeSet('resCommission',input.commission);
+    financeSet('resGross', input.amount);
+    financeSet('resCommission', input.commission);
+  } else {
+    result = BookingFinance.calculate(input);
+    if (bookingFinanceCommissionMode === 'rate') {
+      const rate = formRate();
+      input.commission = money(BookingFinance.commissionBase(result, input.commissionBasis)*rate/100); input.commissionRate = rate;
+      result = BookingFinance.calculate(input);
+      financeSet('resCommission',input.commission);
+    }
+    financeSet('resNetAmount', money(result.gross - result.commission));
   }
   return { ...result, gross: result.gross+Number(input.discount), cleanFee: result.cleaningRevenue+result.cleaningTax,
     cleanCost: result.cleanCost, paymentComm: result.paymentCommission, otaComm: result.commission, nights: input.nights,
@@ -196,10 +270,12 @@ function readExtendedBookingEconomics() {
 }
 
 function renderBookingFinancePreview() {
-  const ids = ['prevNights','prevRoomRevenue','prevCleanRevenue','prevGrossTotal','prevCommissionRate','prevCommission','prevPaymentCommission','prevNetAfterCommission','prevCleanCost','prevNetToUs','prevNetRevenue','prevNightlyNet','prevPlatformTax','prevBusinessTax','prevTaxTotal','prevAfterTax','prevAfterCleaning','prevOtherExpenses','prevAfterExtras'];
+  const ids = ['prevNights','prevRoomRevenue','prevCleanRevenue','prevGrossTotal','prevCommissionRate','prevCommission','prevPaymentCommission','prevNetAfterCommission','prevCleanCost','prevNetToUs','prevNetRevenue','prevNightlyNet','prevPlatformTax','prevBusinessTax','prevTaxTotal','prevAfterTax','prevAfterCleaning','prevOtherExpenses','prevAfterExtras','prevNetBooking'];
   // U-07: bos formda temizlik maliyeti hazir dolu oldugu icin onizleme
   // kirmizi "−₺2.500 kalan" gosteriyordu; tutar yokken kalan hesaplanmaz.
-  if (String(financeValue('resGross')).trim() === '') {
+  const tutarAlani = bookingEntryMode === 'NET' ? 'resNetAmount' : 'resGross';
+  if (String(financeValue(tutarAlani)).trim() === '') {
+    if (bookingEntryMode === 'NET') financeSet('resGross', ''); else financeSet('resNetAmount', '');
     ids.forEach(id => financeText(id, '—'));
     const geceler = calculateNightsBetween(financeValue('resCheckIn'), financeValue('resCheckOut'));
     if (geceler > 0) financeText('prevNights', geceler + ' gece');
@@ -210,11 +286,13 @@ function renderBookingFinancePreview() {
   }
   try {
     const e = readExtendedBookingEconomics(), r = e.financeResult;
+    // K-05: ADR tabani OTA komisyonu dusulmus net oda geliridir (defterle ayni).
+    const netOda = BookingFinance.money(r.netRoomRevenue - r.commission);
     const cash = n => n === null ? '—' : Number(n).toLocaleString('tr-TR',{style:'currency',currency:'TRY'});
     financeText('resFinanceError','');
     const values = { prevNights: e.nights > 0 ? e.nights+' gece' : '—', prevRoomRevenue: cash(r.netRoomRevenue), prevCleanRevenue: cash(r.cleaningRevenue), prevGrossTotal: cash(r.gross),
       prevCommissionRate: e.financeInput.commissionMode === 'rate' ? '%'+e.commissionRate : '(manuel tutar)', prevCommission: '− '+cash(r.commission), prevPaymentCommission: '− '+cash(r.paymentCommission),
-      prevNetAfterCommission: cash(r.afterCommission), prevCleanCost: r.cleanCost === null ? 'Bilinmiyor' : '− '+cash(r.cleanCost), prevNetToUs: cash(r.remaining), prevNetRevenue: cash(r.netRoomRevenue), prevNightlyNet: cash(r.adr),
+      prevNetAfterCommission: cash(r.afterCommission), prevCleanCost: r.cleanCost === null ? 'Bilinmiyor' : '− '+cash(r.cleanCost), prevNetToUs: cash(r.remaining), prevNetRevenue: cash(netOda), prevNightlyNet: e.nights > 0 ? cash(BookingFinance.money(netOda / e.nights)) : '—', prevNetBooking: cash(BookingFinance.money(r.gross - r.commission)),
       prevPlatformTax: '− '+cash(r.platformTax), prevBusinessTax: '− '+cash(r.businessTaxCash), prevTaxTotal: e.financeInput.tax.enabled ? cash(r.taxTotal) : 'Vergi hesaplanmadı', prevAfterTax: cash(r.afterTax),
       prevAfterCleaning: cash(r.afterCleaning), prevOtherExpenses: '− '+cash(r.otherExpenses), prevAfterExtras: cash(r.remaining) };
     Object.entries(values).forEach(([id,text]) => financeText(id,text));
@@ -252,6 +330,9 @@ function renderBookingFinanceSettings() {
     <p class="field-note">Düzenleme ve silme yalnız bundan sonra seçilen rezervasyonları etkiler; kaydedilmiş rezervasyonlar kendi profil kopyasını ve vergisini korur.</p>
     <form data-onsubmit="saveBookingTaxProfile(event)"><fieldset ${canEdit ? '' : 'disabled'}><legend id="profileFormLegend">Yeni profil / yeni geçerlilik dönemi</legend>${bookingTaxProfileFieldsHtml('profile', true)}<button type="submit" id="profileSubmitBtn" class="btn btn-primary">Profili kaydet</button> <button type="button" id="profileCancelEditBtn" class="btn btn-secondary" hidden data-onclick="cancelBookingTaxProfileEdit()">Vazgeç</button></fieldset></form>
     <h3>Komisyon matrahı</h3><form data-onsubmit="saveBookingCommissionBases(event)"><fieldset ${canEdit ? '' : 'disabled'}><legend>Kanal bazında hesaplama</legend>${getBookingChannelCatalog().map((c,i) => `<div class="form-group"><label for="financeChannelBase_${i}">${escapeHtml(c.displayName)}</label><select id="financeChannelBase_${i}" data-finance-channel="${escapeHtml(c.code)}">${[['gross','Misafirin toplam ödemesi (mevcut davranış)'],['excluding_tax','Vergi hariç oda ve temizlik geliri'],['room','Vergi ve temizlik geliri hariç oda geliri']].map(([v,label]) => `<option value="${v}" ${escapeHtml(((appData.tenantSettings?.booking_commission_bases || {})[c.code] || 'gross') === v ? 'selected' : '')}>${escapeHtml(label)}</option>`).join('')}</select></div>`).join('')}<button type="submit" class="btn btn-primary">Matrahları kaydet</button></fieldset></form>
+    <h3>Tutarı nasıl girersiniz?</h3><p class="field-note">Kanal başına varsayılan. <strong>Net</strong>: kanal komisyonu düştükten sonra size kalan tutar; <strong>Brüt</strong>: misafirin ödediği, kanalın komisyonu kestiği tutar. Formda her rezervasyonda değiştirebilirsiniz.</p>
+    <p class="field-note">Dikkat: fiyata komisyonu ekleyip gönderiyorsanız (ör. %15,5 ekledim) kanal brütün %15,5'ini keser, eklediğinizi değil: 10.000 + %15,5 = 11.550 brüt, kesinti 1.790, size 9.760 kalır. Gerçek kesintiyi formda komisyon tutarına yazın. Airbnb'nin misafirden aldığı hizmet bedeli size ait değildir; brüte katmayın.</p>
+    <form data-onsubmit="saveBookingEntryModes(event)"><fieldset ${canEdit ? '' : 'disabled'}><legend>Kanal bazında giriş yöntemi</legend>${getBookingChannelCatalog().map((c,i) => `<div class="form-group"><label for="financeEntryMode_${i}">${escapeHtml(c.displayName)}</label><select id="financeEntryMode_${i}" data-entry-mode-channel="${escapeHtml(c.code)}">${[['NET','Net (komisyon sonrası size kalan)'],['GROSS','Brüt (misafirin ödediği)']].map(([v,label]) => `<option value="${v}" ${bookingChannelEntryMode(c.code) === v ? 'selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select></div>`).join('')}<button type="submit" class="btn btn-primary">Giriş yöntemlerini kaydet</button></fieldset></form>
     <h3>Kapora</h3><p class="field-note">Kapora alınan kanallarda yeni rezervasyon formu ve ödeme takibi "Kapora" seçeneğini gösterir. İşaretsiz kanallarda (çoğu OTA) ödemeyi platform tahsil eder; kapora alanı gizlenir.</p>
     <form data-onsubmit="saveBookingDepositChannels(event)"><fieldset ${canEdit ? '' : 'disabled'}><legend>Kapora alınan kanallar</legend>${getBookingChannelCatalog().map((c,i) => `<label class="finance-toggle" for="financeDepositChannel_${i}"><input type="checkbox" id="financeDepositChannel_${i}" data-deposit-channel="${escapeHtml(c.code)}" ${channelTakesDeposit(c.code) ? 'checked' : ''}> ${escapeHtml(c.displayName)}</label>`).join('')}<button type="submit" class="btn btn-primary">Kapora ayarını kaydet</button></fieldset></form>
     <h3>Tahsilat günü</h3><p class="field-note">Para ne zaman gelmeli? Doğrudan kanalda çıkış günü; Booking.com, Etstur gibi parayı ay başında aktaran kanalda "çıkış ayını izleyen ayın … günü". Bu gün geçip ödeme kaydı tutarı karşılamazsa bildirim merkezine "Tahsilat bekliyor" düşer. Platformun kestiği komisyon açık sayılmaz.</p>
@@ -364,6 +445,17 @@ async function saveBookingCommissionBases(event) {
     appData.tenantSettings = { ...appData.tenantSettings, booking_commission_bases: bases };
     uiNotify('Komisyon matrahları kaydedildi. Geçmiş rezervasyonlar değişmedi.');
   } catch (e) { uiNotify('Komisyon matrahları kaydedilemedi: '+e.message); }
+}
+async function saveBookingEntryModes(event) {
+  event.preventDefault();
+  try {
+    if (!canManageTenantRole(activeTenant?.role)) throw new Error('Yalnız işletme yöneticileri değiştirebilir.');
+    const modlar = {};
+    document.querySelectorAll('[data-entry-mode-channel]').forEach(el => { modlar[String(el.dataset.entryModeChannel).toUpperCase()] = el.value === 'GROSS' ? 'GROSS' : 'NET'; });
+    await cloudSaveTenantSetting('booking_entry_modes', modlar);
+    appData.tenantSettings = { ...appData.tenantSettings, booking_entry_modes: modlar };
+    uiNotify('Giriş yöntemleri kaydedildi. Kayıtlı rezervasyonların tutarı değişmedi.');
+  } catch (e) { uiNotify('Giriş yöntemleri kaydedilemedi: ' + e.message); }
 }
 async function saveBookingDepositChannels(event) {
   event.preventDefault();

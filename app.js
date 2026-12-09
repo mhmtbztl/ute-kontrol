@@ -1349,6 +1349,8 @@ function mapBookingFromDb(row, propertyMap = {}) {
     // yuklemeden sonra bu alani oradan doldurur.
     discount: discount,
     financialDetails: row.financial_details || null,
+    // K-05 (phase127): GROSS/NET; NULL = eski kayit, tutarin turu belirsiz.
+    amountEntryMode: row.amount_entry_mode || null,
     net: net,
     netRoomRev: net,
     netRoomRevenue: net,
@@ -8912,13 +8914,16 @@ function saveQuickBooking(event) {
   refreshBookingChannelDropdown(values.channel);
   document.getElementById('resVilla').value = values.villa;
   document.getElementById('resGuest').value = values.guest;
-  document.getElementById('resGross').value = values.gross;
   document.getElementById('resPax').value = values.pax;
   const resDeposit = document.getElementById('resDeposit');
   if (resDeposit) resDeposit.value = values.deposit;
   document.getElementById('resChannel').value = values.channel;
   setResDateRange(checkIn, checkOut);
   handleBookingChannelChange();
+  // Tutar kanalin giris yontemine gore (Net/Brut) ilgili alana yazilir.
+  if (typeof setBookingEntryAmount === 'function') setBookingEntryAmount(values.gross);
+  else document.getElementById('resGross').value = values.gross;
+  calculateLivePreview();
   document.getElementById('bookingForm')?.requestSubmit();
   return true;
 }
@@ -9185,9 +9190,14 @@ function syncQuickBookingDepositVisibility() {
   const alan = document.getElementById('quickBookingDeposit');
   const etiket = alan?.closest ? alan.closest('label') : null;
   if (!alan || !etiket) return;
-  const goster = channelTakesDeposit(document.getElementById('quickBookingChannel')?.value || '');
+  const kanal = document.getElementById('quickBookingChannel')?.value || '';
+  const goster = channelTakesDeposit(kanal);
   etiket.style.display = goster ? '' : 'none';
   if (!goster) alan.value = '';
+  const tutarEtiketi = document.getElementById('quickBookingAmountLabel');
+  if (tutarEtiketi && typeof bookingChannelEntryMode === 'function') {
+    tutarEtiketi.textContent = bookingChannelEntryMode(kanal) === 'GROSS' ? 'Brüt tutar — misafirin ödediği (₺)' : 'Net tutar — size kalan (₺)';
+  }
 }
 
 function handleBookingChannelChange() {
@@ -9199,6 +9209,12 @@ function handleBookingChannelChange() {
   const commEl = document.getElementById('resCommission');
   if (rateEl) rateEl.value = String(getChannelCommissionRate(channel));
   if (commEl) commEl.value = '';
+  // K-05: yeni kayitta kanalin varsayilan giris yontemi (Net/Brut) secilir;
+  // kayitli rezervasyonun yontemi kanal degisince degismez.
+  if (typeof bookingChannelEntryMode === 'function' && !document.getElementById('resEditId')?.value) {
+    bookingEntryMode = bookingChannelEntryMode(channel);
+    applyBookingEntryModeUi();
+  }
   syncCommissionFromRate();
 }
 
@@ -9217,7 +9233,7 @@ function computeBookingEconomics(input) {
   const gross = Math.max(0, Number(input.gross) || 0);
   const cleanFee = Math.max(0, Number(input.cleanFee) || 0);
   const cleanCost = Math.max(0, Number(input.cleanCost) || 0);
-  // Odeme komisyonu (POS / sanal POS): gider, ciroyu azaltmaz (K-04).
+  // Odeme komisyonu (POS / sanal POS): gider, ciroyu azaltmaz (K-04/K-05).
   const paymentComm = Math.max(0, Number(input.paymentCommission) || 0);
   const nights = Math.max(0, Number(input.nights) || 0);
 
@@ -9237,8 +9253,8 @@ function computeBookingEconomics(input) {
   const netAfterCommission = gross - otaComm - paymentComm;  // bize gecen tutar
   const netToUs = netAfterCommission - cleanCost;  // temizlik odendikten sonra kalan
 
-  // K-04: komisyon giderdir; ADR tabani oda geliri eksi indirimdir.
-  const netRoomRevenue = Math.max(0, roomRevenue - (Number(input.discount) || 0));
+  // K-05: OTA komisyonu gelirden duser; ADR tabani oda geliri - indirim - komisyon.
+  const netRoomRevenue = Math.max(0, roomRevenue - (Number(input.discount) || 0) - otaComm);
 
   return {
     gross, cleanFee, cleanCost, nights, roomRevenue,
@@ -9738,7 +9754,8 @@ function collectBookingRequiredErrors() {
   if (!val('resVilla')) hatalar.push({ field: 'resVilla', message: 'Villa seçin.' });
   if (!val('resGuest')) hatalar.push({ field: 'resGuest', message: 'Misafir adını yazın.' });
   if (!val('resCheckIn') || !val('resCheckOut')) hatalar.push({ field: 'resCheckIn', message: 'Giriş ve çıkış tarihlerini seçin.' });
-  if (val('resGross') === '') hatalar.push({ field: 'resGross', message: 'Rezervasyon tutarını yazın (ücretsizse 0).' });
+  const tutarAlani = typeof bookingEntryMode !== 'undefined' && bookingEntryMode === 'NET' ? 'resNetAmount' : 'resGross';
+  if (val(tutarAlani) === '') hatalar.push({ field: tutarAlani, message: 'Rezervasyon tutarını yazın (ücretsizse 0).' });
   if (normalizePositiveInteger(val('resPax')) === null) hatalar.push({ field: 'resPax', message: 'Kişi sayısını tam sayı olarak yazın (en az 1).' });
   return hatalar;
 }
