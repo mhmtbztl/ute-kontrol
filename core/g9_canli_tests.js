@@ -468,7 +468,7 @@ async function L274() {
   });
   App.openBookingDetailsPanel(BOOK_1);
   const html = panel ? panel.bodyHtml : '';
-  check(!/Kalan<\/span><strong>15\.000/.test(html) && !/Tahsil edilecek<\/span><strong>20\.000/.test(html),
+  check(!/Kalan<\/span><strong>15\.000/.test(html) && !/Beklenen net gelir<\/span><strong>20\.000/.test(html),
     'L-274a Iptal rezervasyonda tahsil edilecek ve kalan gosterilmez', (html.match(/booking-payment-summary[\s\S]{0,400}/) || [''])[0]);
   check(/iade/i.test(html) && /5\.000/.test(html), 'L-274b Alinan kapora icin iade/mahsup uyarisi cikar');
   check(!/data-onclick="saveBookingPayment/.test(html), 'L-274c Iptal rezervasyona yeni tahsilat formu sunulmaz');
@@ -476,6 +476,8 @@ async function L274() {
   App.getAppData().bookings[0].status = 'CONFIRMED';
   App.openBookingDetailsPanel(BOOK_1);
   check(/Kalan<\/span><strong>15\.000/.test(panel.bodyHtml), 'L-274d Aktif rezervasyonda kalan tutar gorunur');
+  check(/Beklenen net gelir<\/span><strong>20\.000/.test(panel.bodyHtml) && /Toplam tahsilat<\/span><strong>5\.000/.test(panel.bodyHtml),
+    'K-05c Beklenen net gelir tahsilattan ayri yazilir');
   delete global.SidePanel;
   check(/CANCELLED[\s\S]{0,300}paid_total[\s\S]{0,300}iade/.test(functionBody(read('app.js'), 'async function saveBooking(')), 'L-274e Iptal kaydedilirken tahsilat varsa iade/mahsup notu verilir');
 }
@@ -705,6 +707,21 @@ async function L284() {
   App.renderManageBookingsTable();
   const ozet = dom.getElementById('rezTableSummaryPill').innerHTML;
   check(/Rezervasyon<\/dt><dd class="lex-kpi__value"><strong>2<\/strong>/.test(ozet) && /2 iptal/.test(ozet), 'L-284a Ozet iptalleri rezervasyon saymaz, ayrica yazar', ozet.slice(0, 160));
+  check(!/tutar türü belirsiz/.test(ozet), 'K-05d Tutar turu bilinmeyen (sutun gelmemis) kayit belirsiz sayilmaz');
+  // K-05: amount_entry_mode NULL = belirsiz; iptal ve toplu ozet isaretlenmez.
+  const belirsiz = Object.assign(r('e', 'CONFIRMED'), { amountEntryMode: null });
+  const ozetKaydi = Object.assign(r('f', 'CONFIRMED', 'TOPLU AKTARIM — Kasım 2026'), { amountEntryMode: null });
+  kur(App, { bookings: [belirsiz, ozetKaydi, Object.assign(r('g', 'CANCELLED'), { amountEntryMode: null }), Object.assign(r('h', 'CONFIRMED'), { amountEntryMode: 'NET' })] });
+  App.setReservationScopeRange('2026-11-01', '2026-11-30');
+  App.renderManageBookingsTable();
+  const ozet2 = dom.getElementById('rezTableSummaryPill').innerHTML;
+  check(/1 kayıtta tutar türü belirsiz/.test(ozet2), 'K-05e Ozet belirsiz kayit sayisini yazar (iptal ve toplu ozet haric)', ozet2.slice(0, 300));
+  check(App.isBookingAmountModeUnknown(belirsiz) && !App.isBookingAmountModeUnknown(ozetKaydi)
+    && App.mapBookingFromDb({ id: 'x', amount_entry_mode: null }).amountEntryMode === null
+    && App.mapBookingFromDb({ id: 'x' }).amountEntryMode === undefined
+    && App.mapBookingFromDb({ id: 'x', amount_entry_mode: 'GROSS' }).amountEntryMode === 'GROSS',
+    'K-05f NULL belirsiz, sutun yoksa bilinmiyor degil; GROSS/NET tasinir');
+  check(/marker-amount-unknown/.test(functionBody(read('app.js'), 'function renderManageBookingsTable(')), 'K-05g Satirda belirsiz isareti cizilir');
 }
 
 // ---------------------------------------------------------------------------

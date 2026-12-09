@@ -840,10 +840,15 @@
       }
       const title = `Kanal dağılımı, ${periodLabel(report.period)}`;
       const list = h('table', { class: 'ba-table ba-table-compact' }, [
-        h('thead', {}, h('tr', {}, ['Kanal', 'Ciro', 'Pay', 'Rez.', 'ADR', 'İptal'].map((t, i) => h('th', { scope: 'col', class: i ? 'num' : null, text: t })))),
+        h('thead', {}, h('tr', {}, ['Kanal', 'Net ciro', 'Pay', 'Rez.', 'ADR', 'İptal'].map((t, i) => h('th', { scope: 'col', class: i ? 'num' : null, text: t })))),
         h('tbody', {}, ch.rows.map((r, i) => h('tr', {}, [
           h('th', { scope: 'row' }, [h('span', { class: 'ba-swatch ' + (i < ilk.length ? 'ba-s' + slotOf(r.key) : 'ba-s-other'), 'aria-hidden': 'true' }), r.label]),
-          h('td', { class: 'num', text: fmt(r.revenue, 'money') }),
+          // K-05: net ciro; komisyon kesen kanalda brut ve komisyon altinda (telefonda tablo sigar).
+          h('td', { class: 'num' }, [
+            h('span', { text: fmt(r.revenue, 'money') }),
+            r.commission > 0 ? h('span', { class: 'ba-cell-sub', text: `Brüt ${fmt(r.grossRevenue, 'money')}` }) : null,
+            r.commission > 0 ? h('span', { class: 'ba-cell-sub', text: `−${fmt(r.commission, 'money')} (${fmt(r.commissionRate, 'pct')})` }) : null
+          ]),
           h('td', { class: 'num', text: fmt(r.share, 'pct') }),
           h('td', { class: 'num', text: fmt(r.bookings, 'num') }),
           h('td', { class: 'num', text: fmt(r.adr, 'money') }),
@@ -856,7 +861,7 @@
         ? h('p', { class: 'ba-kpi-note', text: 'Rezervasyonu 0 görünen satırın cirosu aylık toplu girişten gelir: toplu girişte kanal ve rezervasyon sayısı yoktur, yalnız tutar vardır.' })
         : null;
       const body = h('div', {}, [
-        h('p', { class: 'ba-explain', text: 'Konaklama cirosunun hangi kanaldan (Airbnb, Booking, doğrudan…) geldiğini gösterir: her kanalın cirosu, payı, rezervasyon sayısı, gecelik ortalama fiyatı (ADR) ve iptal oranı.' }),
+        h('p', { class: 'ba-explain', text: 'Konaklama cirosunun hangi kanaldan (Airbnb, Booking, doğrudan…) geldiğini gösterir. Net ciro size kalan tutardır; komisyon kesen kanalda altında brüt tutar ve kanalın kestiği komisyon yazar. Pay ve gecelik ortalama fiyat (ADR) net üzerinden.' }),
         h('div', { class: 'ba-donut-wrap' }, [donut(slices, 'Toplam', fmtAxis(ch.totalRevenue, 'money'), title), h('div', { class: 'ba-scroll' }, list)]),
         topluNot
       ]);

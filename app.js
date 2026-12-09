@@ -1350,7 +1350,9 @@ function mapBookingFromDb(row, propertyMap = {}) {
     discount: discount,
     financialDetails: row.financial_details || null,
     // K-05 (phase127): GROSS/NET; NULL = eski kayit, tutarin turu belirsiz.
-    amountEntryMode: row.amount_entry_mode || null,
+    // K-05: NULL = tutar turu belirsiz (phase127 kanittan cikaramadi); sutun hic
+    // gelmediyse (gocten once) undefined kalir ve kayit belirsiz sayilmaz.
+    amountEntryMode: row.amount_entry_mode === undefined ? undefined : (row.amount_entry_mode || null),
     net: net,
     netRoomRev: net,
     netRoomRevenue: net,
@@ -6182,6 +6184,10 @@ function renderIncomeSection(ledger) {
   if (typeof document === 'undefined' || !document.getElementById('incomeEntriesBody')) return;
   const tl = v => `${Math.round(v || 0).toLocaleString('tr-TR')} TL`;
   setEl('incomeRoomVal', tl(ledger.netRoomRevenue));
+  // K-05: ciro nettir; brut ve OTA komisyonu ayri gorunur (komisyon gider degil).
+  setEl('incomeRoomSub', ledger.otaCommission > 0
+    ? `Brüt ${tl(ledger.grossRoomRevenue - ledger.discount)} − OTA komisyonu ${tl(ledger.otaCommission)} · `
+    : '');
   const temizlikSatiri = document.getElementById('incomeCleaningRow');
   if (temizlikSatiri) temizlikSatiri.hidden = !(ledger.cleaningRevenue > 0);
   setEl('incomeCleaningVal', tl(ledger.cleaningRevenue));
@@ -8447,6 +8453,17 @@ function buildReservationListView(options = {}) {
     });
 }
 
+/**
+ * K-05: tutarin net mi brut mu girildigi bilinmeyen kayit (amount_entry_mode NULL).
+ * Phase127 bu kayitlari donusturmedi; tutar oldugu gibi sayilir. Iptal ve toplu
+ * aktarim ozeti isaretlenmez (ozet zaten kanal/komisyon tasimaz).
+ */
+function isBookingAmountModeUnknown(b) {
+  if (!b || b.amountEntryMode !== null) return false;
+  if (String(b.status || '').toUpperCase() === 'CANCELLED') return false;
+  return !isBulkSummaryBooking(b);
+}
+
 function computeReservationListSummary({ rows, rangeStart, rangeEnd }) {
   const bookings = (rows || []).map(row => row.booking || row);
   const ledger = getLedgerContract().computePeriodLedger({
@@ -8693,9 +8710,10 @@ function openBookingDetailsPanel(bookingId) {
   // edilmelidir; odeme kaydi silinmez (nakit hareketidir).
   const alinan = Number(balance?.paid_total) || 0;
   const ozetHtml = iptal
-    ? `<div class="booking-payment-summary"><div><span>Tahsil edilecek</span><strong>— (iptal)</strong></div><div><span>Toplam tahsilat</span><strong>${money(balance?.paid_total)}</strong></div></div>`
+    ? `<div class="booking-payment-summary"><div><span>Beklenen net gelir</span><strong>— (iptal)</strong></div><div><span>Toplam tahsilat</span><strong>${money(balance?.paid_total)}</strong></div></div>`
       + (alinan > 0 ? `<p class="sub-text" style="color:#FFB340;">Rezervasyon iptal edildi; alınan ${money(alinan)} misafire iade edilmeli ya da başka bir rezervasyona mahsup edilmelidir.</p>` : '')
-    : `<div class="booking-payment-summary"><div><span>Tahsil edilecek</span><strong>${money(balance?.amount_due)}</strong></div><div><span>Toplam tahsilat</span><strong>${money(balance?.paid_total)}</strong></div><div><span>Kalan</span><strong>${money(balance?.remaining)}</strong></div></div>`;
+    : `<div class="booking-payment-summary"><div><span>Beklenen net gelir</span><strong>${money(balance?.amount_due)}</strong></div><div><span>Toplam tahsilat</span><strong>${money(balance?.paid_total)}</strong></div><div><span>Kalan</span><strong>${money(balance?.remaining)}</strong></div></div>`
+      + '<p class="sub-text">Beklenen net gelir OTA komisyonu düşülmüş tutardır; tahsilat yalnız girilen ödemelerdir.</p>';
   const paymentHtml = `<section class="booking-payments"><h3>Ödeme takibi</h3>${ozetHtml}${paymentRows}${paymentForm}<p class="sub-text">Ödeme nakit hareketidir; rezervasyon cirosunu değiştirmez.</p></section>`;
   // Konaklamanin tamami (donem payi degil): liste satiriyla ayni hesap.
   const e = computeReservationRowEconomics(booking, cleaning, '0000-01-01', '9999-12-31');
@@ -8796,7 +8814,9 @@ function renderManageBookingsTable() {
     const tl = n => `${Math.round(n).toLocaleString('tr-TR')} TL`;
     // Sadelik 4. tur: uzun cumle yerine bes sade rakam; ayrinti rakamin altinda.
     // Tahsilat tarih araligina baglidir (mulk/durum/kanal suzgecine degil): altinda yazar.
-    const ek = [ozetSayisi ? `+ ${ozetSayisi} toplu aktarım özeti` : '', iptalSayisi ? `${iptalSayisi} iptal hesaba girmez` : ''].filter(Boolean).join(' · ');
+    const belirsizSayisi = filteredRows.filter(row => isBookingAmountModeUnknown(row.booking)).length;
+    const ek = [ozetSayisi ? `+ ${ozetSayisi} toplu aktarım özeti` : '', iptalSayisi ? `${iptalSayisi} iptal hesaba girmez` : '',
+      belirsizSayisi ? `${belirsizSayisi} kayıtta tutar türü belirsiz` : ''].filter(Boolean).join(' · ');
     const kpi = (etiket, deger, alt = '', fox = 'info') => `<div class="lex-kpi fox-card fox-card--${fox}"><dt>${escapeHtml(etiket)}</dt><dd class="lex-kpi__value">${deger}</dd>${alt ? `<dd class="lex-kpi__sub">${escapeHtml(alt)}</dd>` : ''}</div>`;
     summaryPill.innerHTML = `<dl class="lex-kpis lex-kpis--fox">`
       + kpi('Rezervasyon', `<strong>${rezSayisi}</strong>`, ek)
@@ -8836,7 +8856,8 @@ function renderManageBookingsTable() {
     const markerHtml = [
       markers.todayCheckIn ? '<span class="reservation-marker marker-checkin">Bugün giriş</span>' : '',
       markers.todayCheckOut ? '<span class="reservation-marker marker-checkout">Bugün çıkış</span>' : '',
-      markers.cleaningPending ? '<span class="reservation-marker marker-cleaning">Temizlik bekliyor</span>' : ''
+      markers.cleaningPending ? '<span class="reservation-marker marker-cleaning">Temizlik bekliyor</span>' : '',
+      isBookingAmountModeUnknown(b) ? '<span class="reservation-marker marker-amount-unknown" title="Tutarın net mi brüt mü girildiği bilinmiyor; açıp Net ya da Brüt seçin. Seçene kadar tutar olduğu gibi sayılır.">Tutar türü belirsiz</span>' : ''
     ].filter(Boolean).join(' ');
 
     // Highlight New Year / future special dates
@@ -15172,8 +15193,8 @@ function analyticsMonthPerformance(monthKey, villa) {
 // Analiz modulleri acilista yuklenmez (acilis JS butcesi, L-163): Analiz ya da
 // fiyat ekrani ilk cizildiginde istenir, gelince acik ekran yeniden cizilir.
 // Sira onemli: analytics_ui yuklenirken BookingAnalytics'i alir.
-const ANALYTICS_ENGINE_URL = 'core/booking_analytics.js?v=619c6e43';
-const ANALYTICS_UI_URL = 'core/analytics_ui.js?v=39d5a762';
+const ANALYTICS_ENGINE_URL = 'core/booking_analytics.js?v=495fa332';
+const ANALYTICS_UI_URL = 'core/analytics_ui.js?v=b73116b4';
 let analyticsModulesLoading = null;
 function loadAnalyticsScript(src) {
   return new Promise((resolve, reject) => {
@@ -24564,6 +24585,8 @@ async function handleQuickActionTrigger(actionType, entityId) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     goTo,
+    isBookingAmountModeUnknown,
+    mapBookingFromDb,
     setPricingCalendarMode,
     pricingListRows,
     pricingPlanRows,

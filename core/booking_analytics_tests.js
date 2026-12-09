@@ -302,6 +302,29 @@ test('K-1. Kanal cirosu tahakkuklu; toplu aktarim ciroda var, adette yok', () =>
   assert.strictEqual(r.channels.rows[0].key, 'Direct', 'ciroya gore sirali');
 });
 
+test('K-2. K-05: kanal satiri brut, OTA komisyonu ve neti ayri tasir; net = brut - komisyon', () => {
+  const app = makeApp([
+    bk('o1', 'deniz', '2026-10-03', '2026-10-08', 11500, { channel: 'AIRBNB', cleanFee: 1000, discount: 500, otaCommission: 1500 }),
+    bk('o2', 'orman', '2026-10-10', '2026-10-12', 8000, {})
+  ], []);
+  const r = BookingAnalytics.buildReport({ bookings: app.bookings, villas: app.villas, today: app.today,
+    period: { start: '2026-10', end: '2026-10' }, villa: 'ALL', deps: app.deps });
+  const airbnb = r.channels.rows.find(x => x.key === 'AIRBNB');
+  const direct = r.channels.rows.find(x => x.key === 'Direct');
+  // brut konaklama = 11500 - 1000 temizlik - 500 indirim = 10000; net = 10000 - 1500
+  assert.strictEqual(airbnb.grossRevenue, 10000);
+  assert.strictEqual(airbnb.commission, 1500);
+  assert.strictEqual(airbnb.commissionRate, 15);
+  assert.strictEqual(airbnb.revenue, 8500);
+  assert.strictEqual(direct.grossRevenue, 8000);
+  assert.strictEqual(direct.commission, 0);
+  assert.strictEqual(direct.revenue, 8000);
+  assert.strictEqual(r.channels.totalGross, 18000);
+  assert.strictEqual(r.channels.totalCommission, 1500);
+  assert.strictEqual(r.channels.totalRevenue, r.channels.totalGross - r.channels.totalCommission);
+  assert.strictEqual(airbnb.adr, Math.round(8500 / 5), 'ADR net uzerinden');
+});
+
 // ------------------------------------------------------------ talep --
 test('L1. Talep hunisi ve kanal donusumu', () => {
   const leads = [

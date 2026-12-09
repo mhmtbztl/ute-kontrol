@@ -506,6 +506,11 @@
         key,
         label: ctx.channelName(key),
         revenue: Math.round(l.netRoomRevenue),
+        // K-05: kanal analizi brut hacmi, OTA komisyonunu ve neti ayri gosterir.
+        // brut (komisyon oncesi konaklama) - komisyon = net (ciro).
+        grossRevenue: Math.round(l.grossRoomRevenue - l.discount),
+        commission: Math.round(l.otaCommission),
+        commissionRate: (l.grossRoomRevenue - l.discount) > 0 ? yuvarla(l.otaCommission / (l.grossRoomRevenue - l.discount) * 100, 1) : null,
         nights: l.soldNights,
         adr: l.soldNights > 0 ? Math.round(l.netRoomRevenue / l.soldNights) : null,
         bookings: s.bookings,
@@ -517,7 +522,9 @@
     const toplam = rows.reduce((s, r) => s + r.revenue, 0);
     rows.forEach(r => { r.share = toplam > 0 ? yuvarla(r.revenue / toplam * 100, 1) : null; });
     rows.sort((a, b) => b.revenue - a.revenue || b.bookings - a.bookings || a.label.localeCompare(b.label, 'tr'));
-    return { rows, totalRevenue: toplam };
+    const totalGross = rows.reduce((s, r) => s + r.grossRevenue, 0);
+    const totalCommission = rows.reduce((s, r) => s + r.commission, 0);
+    return { rows, totalRevenue: toplam, totalGross, totalCommission };
   }
 
   // ------------------------------------------------------------ talep ----

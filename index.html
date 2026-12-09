@@ -17,8 +17,8 @@
   <meta http-equiv="Expires" content="0">
   <!-- Gece/Gunduz: tema stil sayfasindan once secilir (yanip sonme olmaz); yazi tipi sistemindir -->
   <script src="core/theme.js?v=81e24fd9"></script>
-  <link rel="stylesheet" href="style.css?v=d4304470">
-  <link rel="stylesheet" href="analytics.css?v=35127907">
+  <link rel="stylesheet" href="style.css?v=d42ceeec">
+  <link rel="stylesheet" href="analytics.css?v=336d108b">
   <script src="supabase.umd.js?v=3810661a"></script>
   <script src="core/xlsx_import_worker.js?v=b0939d47"></script>
 </head>
@@ -549,7 +549,7 @@
         <p class="lex-note">Rezervasyon gelirleri rezervasyondan otomatik gelir. Rezervasyon dışı gelir ve sermaye girişi bu sayfadan eklenir; bir satıra dokununca düzenlenir.</p>
 
         <div class="income-summary-grid fox-grid">
-          <button type="button" class="income-summary-item fox-card fox-card--revenue fox-card--link" data-onclick="goTo('reservations')" title="Rezervasyonları aç"><span>Konaklama cirosu</span><strong id="incomeRoomVal">—</strong><small>Rezervasyonlardan ›</small></button>
+          <button type="button" class="income-summary-item fox-card fox-card--revenue fox-card--link" data-onclick="goTo('reservations')" title="Rezervasyonları aç"><span>Konaklama cirosu <small>net, OTA komisyonu sonrası</small></span><strong id="incomeRoomVal">—</strong><small><span id="incomeRoomSub"></span>Rezervasyonlardan ›</small></button>
           <div class="income-summary-item fox-card fox-card--income" id="incomeCleaningRow" hidden><span>Temizlik geliri</span><strong id="incomeCleaningVal">—</strong><small>Misafirden alınan</small></div>
           <div class="income-summary-item fox-card fox-card--income"><span>Diğer gelir</span><strong id="incomeOtherVal">—</strong><small id="incomeOtherBreakdown">—</small></div>
           <div class="income-summary-item income-summary-total fox-card fox-card--revenue"><span>Toplam gelir (kârın tabanı)</span><strong id="incomeTotalVal">—</strong></div>
@@ -3609,7 +3609,7 @@
   <script src="core/lex_ui.js?v=d7b70a28"></script>
   <script src="core/color_picker.js?v=8457ca4c"></script>
   <script src="core/task_page.js?v=83a423dc"></script>
-  <script src="app.js?v=f2a65d3a"></script>
+  <script src="app.js?v=6165bfd6"></script>
   <script src="core/property_analysis_context_ui.js?v=cac26629"></script>
   <script src="core/marketing_ui.js?v=18887ae8"></script>
 </body>
