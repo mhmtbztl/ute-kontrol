@@ -76,8 +76,9 @@ test('ledger uses tax-exclusive room and cleaning revenue, never cash remaining'
   const r = Finance.calculate(input);
   const result = ledger.computePeriodLedger({ bookings: [{ gross: r.gross, cleanFee: 1100, discount: 0, otaComm: 1500, paymentCommission: 100,
     financialDetails: { input, result: r } }], bookingShare: () => ({ ratio: 1, nights: 4 }) });
-  assert.equal(result.netRoomRevenue, 11200); assert.equal(result.cleaningRevenue, 1000); assert.equal(result.adr, 2800);
-  assert.equal(result.totalOpex, 1600);
+  // K-05: OTA komisyonu (1500) vergi haric oda gelirinden duser; gider yalniz odeme komisyonu.
+  assert.equal(result.netRoomRevenue, 11200 - 1500); assert.equal(result.cleaningRevenue, 1000); assert.equal(result.adr, 9700 / 4);
+  assert.equal(result.totalOpex, 100);
 });
 test('CSV round trip preserves finance inputs and rejects conflicting edited totals', () => {
   const Export = require('./finance_export_engine'), Import = require('./finance_import_engine');
@@ -90,11 +91,12 @@ test('CSV round trip preserves finance inputs and rejects conflicting edited tot
   parsed.rows[0][map.gross] = '999';
   assert.equal(Import.validateBookingRows(parsed.rows,map,ctx).validCount,0);
 });
-test('month boundary accrual excludes tax without reducing ADR for commissions', () => {
+test('month boundary accrual excludes tax; night share carries pre-commission room revenue (K-05 nets it in totals)', () => {
   const r = Finance.calculate(input), metrics = require('./financial_metrics_service');
   const nights = metrics.splitBookingStayNights({checkIn:'2031-01-30',checkOut:'2031-02-03',gross:r.gross,cleanFee:1100,otaComm:1500,financialDetails:{result:r}});
   assert.equal(nights.length,4);
   assert.equal(nights.filter(n => n.month === 1).reduce((s,n)=>s+n.roomRevenue,0),5600);
   assert.equal(nights.filter(n => n.month === 2).reduce((s,n)=>s+n.roomRevenue,0),5600);
+  assert.equal(nights.reduce((s,n)=>s+n.otaCommission,0),1500);
 });
 console.log(`${passed} passed, ${failed} failed`); process.exitCode = failed ? 1 : 0;

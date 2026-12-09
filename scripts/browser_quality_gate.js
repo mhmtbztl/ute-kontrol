@@ -497,8 +497,10 @@ async function main() {
       const incomeWb = XLSXI.read(fs.readFileSync(await incomeDownload.path()), { type: 'buffer' });
       const incomeRows = XLSXI.utils.sheet_to_json(incomeWb.Sheets['Gelir Tablosu'], { header: 1 });
       const totalRow = incomeRows.find(r => r[0] === 'TOPLAM') || [];
+      // Sutun sirasi degil basligi (K-05 ciroya brut rezervasyon + OTA komisyonu sutunlarini ekledi).
+      const ciroSutunu = (incomeRows[0] || []).findIndex(h => /^Konaklama cirosu/.test(String(h)));
       assert(incomeVisible && incomeWb.SheetNames.join() === 'Gelir Tablosu,Mülk Bazında,Açıklama'
-        && Math.round(totalRow[2]) === screenNumber(screenRevenue),
+        && ciroSutunu > 0 && Math.round(totalRow[ciroSutunu]) === screenNumber(screenRevenue),
         `Gelir tablosu: ${JSON.stringify({ incomeVisible, sheets: incomeWb.SheetNames, totalRow, screenRevenue })}`);
       passed.push('20. gelir tablosu indirilir; TOPLAM cirosu Finans ekranıyla aynı');
       // L-197 (M27): takvim ve liste tek donem + mulk secicisini izler.
@@ -783,7 +785,8 @@ async function main() {
         pill: document.getElementById('rezTableSummaryPill').textContent
       }));
       assert(/29\.187,5 ₺/.test(liste.rows) && /Komisyon −5\.812,5 ₺/.test(liste.rows) && /Toplam 40\.000 ₺ · 2\/4 gece bu dönemde/.test(liste.rows)
-        && /20\.000 ₺/.test(liste.rows) && /57\.500 TL/.test(liste.pill), 'Liste donem payi / kesintiler: ' + JSON.stringify(liste).slice(0, 700));
+        // K-05: ciro komisyon sonrasi net (60.000 - 2.500 indirim - 5.812,5 komisyon = 51.687,5).
+        && /20\.000 ₺/.test(liste.rows) && /51\.688 TL/.test(liste.pill), 'Liste donem payi / kesintiler: ' + JSON.stringify(liste).slice(0, 700));
       await page.evaluate(() => openBookingDetailsPanel('g94-ayse'));
       const odeme = await page.evaluate(() => ({
         kinds: Array.from(document.querySelectorAll('#bookingPaymentKind option')).map(o => o.value),

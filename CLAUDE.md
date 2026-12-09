@@ -232,23 +232,42 @@ ikinci ilişki yolu açar ve giriş sorgusunu (`tenant_members.select('…, tena
 `PGRST201` ile düşürür; izin tablosu bu yüzden yalnız üyeliğe bağlıdır.
 
 ### 3.4 Finansal hesaplama — USALI
-K-04 sözleşmesi (kullanıcı kararı 23–25 Eylül 2026; phase45):
+**K-05 (kullanıcı kararı 09.12.2026, phase127) K-04'ün yerine geçer:** işletmenin
+performansı OTA komisyonu düşüldükten sonra kalan **net rezervasyon geliri** üzerinden
+ölçülür. OTA komisyonu **gelirden düşer, gider yazılmaz** (iki kez düşülmez); ödeme
+(POS) komisyonu gider kalır (kullanıcı kararı). **Net kâr sayısal olarak değişmedi**;
+değişen ciro, ADR, RevPAR, hedef kıyası ve gider oranıdır. Kanal analizi brüt hacmi,
+komisyonu ve neti ayrı gösterir (gece payı `splitBookingStayNights.roomRevenue`
+komisyon **öncesi** kalır; net, toplamada düşülür — kanal ekonomisi motoru dağıtım
+maliyetini kendisi düşer). `bookings.gross_amount` daima brüttür; phase127 üç sütunu
+**tetikleyiciyle** doldurur (istemci göndermez, RPC imzaları değişmez):
+`net_booking_amount` (brüt − indirim − OTA), `commission_rate` (formda oranla
+hesaplandıysa o oran, değilse gerçek kesinti/brüt), `amount_entry_mode`
+(`GROSS`/`NET`/NULL = belirsiz; form `financial_details.input.entryMode` ile bildirir).
+Eski kayıt kanıttan işaretlenir, tutarı değişmez: komisyon > 0 → GROSS, kanal oranı 0 →
+NET (77 Excel özeti), OTA kanalında komisyon 0 → NULL (dönüştürülmez). Tahsil edilecek
+(`booking_payment_balances.amount_due`) = beklenen net gelir. Kapatılmış ayların kayıtlı
+kapanışı değişmez; sunucu kapanışı `schemaVersion` 6. Bu karardan önce girilen aylık
+hedefler artık net ciroyla kıyaslanır. Ağı `ledger_contract_tests` (K-05),
+`usali_revenue_treatment_tests` 7–8, `executive_snapshot_tests`, `booking_finance_live_tests`.
+
+K-04 sözleşmesi (kullanıcı kararı 23–25 Eylül 2026; phase45) — **OTA satırları K-05 ile değişti**:
 ```
 Brüt Oda Geliri = brüt − misafirden alınan temizlik ücreti
-Net Oda Geliri  = Brüt Oda Geliri − indirim          ← "CİRO" (net konaklama geliri)
+Net Oda Geliri  = Brüt Oda Geliri − indirim − OTA komisyonu (K-05) ← "CİRO" (net konaklama geliri)
 Temizlik Geliri = misafirden alınan temizlik ücreti  ← ayrı gelir kalemi
 Diğer Gelir     = elle girilen diğer gelir (income_entries, phase97) ← ayrı gelir kalemi, ciroya girmez
 Toplam Gelir    = Net Oda Geliri + Temizlik Geliri + Diğer Gelir   (iptaller hariç) ← kârın tabanı
 Sermaye girişi  = ortak/sermaye girişi (income_entries CAPITAL) ← gelir DEĞİLDİR, kâra girmez
 OPEX            = elle girilen giderler
-                + Σ OTA komisyonu         ← rezervasyondan, gecelere tahakkuk
+                (OTA komisyonu K-05'ten beri burada DEĞİL — gelirden düşer)
                 + Σ ödeme komisyonu       ← booking_payment_commissions, gecelere tahakkuk
                 + Σ YAPILMIŞ temizliklerin maliyeti ← cleaning_tasks (status = DONE), yapıldığı günün ayı
 NET KÂR         = Toplam Gelir − OPEX − CAPEX
 ADR    = Net Oda Geliri / satılan gece
 RevPAR = Net Oda Geliri / satılabilir gece
 ```
-Komisyonlar **gelirden düşülmez, gider yazılır.** İndirim yalnız oda gelirinden
+OTA komisyonu **gelirden düşer** (K-05); ödeme komisyonu gider yazılır. İndirim yalnız oda gelirinden
 düşer ve gecelere tahakkukla dağılır. **Tek kaynak:** istemcide
 `core/ledger_contract.js` (`computeFilterLedger` / `computeMonthLedger`),
 sunucuda `compute_month_close_snapshot` ve `get_executive_dashboard_snapshot`
@@ -1074,6 +1093,19 @@ Paket: `docs/PHASE115_DEPLOY_PACKAGE.md`.
 22 Kasım 2026'da test projesine, 24 Kasım 2026'da kullanıcı tarafından üretime uygulandı; üretimde doğrulandı** (`production:readiness` BAŞARILI, `schema_migrations` 123 ve 125). phase123: yönetici Kontrol (M)
 işaretini temizlik sürerken yazar (`set_cleaning_manager_marks`, Z'ye dokunmaz) ve `cleaning_task_executions` canlı
 yayına eklenir; phase125: `income_entries.category`. İkisi de göç yokken istemciyi kırmaz. Canlı süitler 16/16 ve 7/7.
+
+**phase127 (`migration_phase127_net_booking_revenue.sql`, K-05 net rezervasyon geliri) ve düzeltmesi phase129 9 Aralık 2026'da
+test projesine uygulandı; üretimde BEKLİYOR (sıra: önce 129, sonra 127).** phase127 üretimde `55006 pending trigger events` ile
+durdu: geri doldurma ertelenmiş `trg_booking_finance_consistency` olaylarını kuyruğa atıyor, aynı işlemde `ALTER TABLE …
+ENABLE TRIGGER` reddediliyor; test projesinde rezervasyon olmadığı için görünmedi. **Tuzak:** ertelenmiş kısıt tetikleyicisi
+olan tabloda aynı işlemde DML'den sonra `ALTER TABLE` yapmayın ya da önce `SET CONSTRAINTS ALL IMMEDIATE`; göçü boş tabloda
+değil verili (geri alınan) bir işlemde deneyin. phase129 aynı işi düzeltilmiş yapar ve idempotenttir. Sütunlar tetikleyiciyle dolar, rezervasyon RPC imzaları değişmez: göç yokken kayıt
+kırılmaz. Sıra: **önce göç, sonra kod** (göç yokken istemci net, sunucu kapanışı brüt hesaplar; kapanış karşılaştırması
+fark gösterir). Geri doldurma `trg_set_updated_at`'i kapatıp açar (içe aktarım geri alma `updated_at`'e bakar).
+Rapor gövdeleri phase109 gibi yerinde yamalanır; desen bulunmazsa `PHASE127_REPORT_BODY_CHANGED` ile durur. Test
+projesinde gövde farkı yalnız hedef satırlar; canlı: `executive_snapshot_tests` 24/24, `booking_finance_live_tests`
+11/11, `booking_crud_tests` 50/50, `import_undo_live_tests` 23/23, phase57 25/25, ay kapanışı 11/11 + 19/19,
+`tenant_backup_live_tests` 10/10. Paket: `docs/PHASE127_DEPLOY_PACKAGE.md`.
 
 **phase121 (`migration_phase121_ads_more_platforms.sql`) 21 Kasım 2026'da test projesine, 22 Kasım 2026'da kullanıcı tarafından üretime
 uygulandı; üretimde doğrulandı** (`production:readiness` BAŞARILI, `schema_migrations` 121). Reklam dönemlerinde TikTok ve "Diğer" (OTHER): `ad_metric_periods.platform`

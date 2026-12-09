@@ -28,11 +28,12 @@
   const SUTUNLAR = [
     ['label', 'Dönem / Mülk'],
     ['soldNights', 'Satılan gece'],
+    ['grossBooking', 'Brüt rezervasyon (₺)'],
+    ['otaCommission', 'OTA komisyonu (₺)'],
     ['netRoomRevenue', 'Konaklama cirosu (net oda geliri, ₺)'],
     ['cleaningRevenue', 'Temizlik geliri (misafirden, ₺)'],
     ['totalRevenue', 'Toplam gelir (₺)'],
     ['manualOpex', 'Elle girilen giderler (₺)'],
-    ['otaCommission', 'OTA komisyonu (₺)'],
     ['paymentCommission', 'Ödeme komisyonu (₺)'],
     ['cleaningCost', 'Temizlik maliyeti (₺)'],
     ['totalOpex', 'Toplam işletme gideri — OPEX (₺)'],
@@ -62,7 +63,7 @@
 
   function satir(label, l, olculemez, ekNot) {
     const r = { label };
-    SUTUNLAR.slice(1, 12).forEach(([k]) => { r[k] = yuvarla(l[k]); });
+    SUTUNLAR.slice(1, 13).forEach(([k]) => { r[k] = yuvarla(l[k]); });
     r.soldNights = Number(l.soldNights) || 0;
     r.adr = l.adr === null || l.adr === undefined ? null : yuvarla(l.adr);
     const notlar = [];
@@ -104,7 +105,7 @@
       const ortakOpex = toplamDefter.manualOpex - mulkler.reduce((t, x) => t + x.l.manualOpex, 0);
       const ortakCapex = toplamDefter.capex - mulkler.reduce((t, x) => t + x.l.capex, 0);
       if (Math.abs(ortakOpex) > 0.004 || Math.abs(ortakCapex) > 0.004) {
-        const sifir = { soldNights: 0, netRoomRevenue: 0, cleaningRevenue: 0, totalRevenue: 0, otaCommission: 0, paymentCommission: 0, cleaningCost: 0, adr: null };
+        const sifir = { soldNights: 0, grossBooking: 0, netRoomRevenue: 0, cleaningRevenue: 0, totalRevenue: 0, otaCommission: 0, paymentCommission: 0, cleaningCost: 0, adr: null };
         const ortak = satir('Portföy geneli (ortak) giderler', { ...sifir, manualOpex: ortakOpex, totalOpex: ortakOpex, capex: ortakCapex, netProfit: -(ortakOpex + ortakCapex) }, false, 'Mülklere bölünmez');
         ortak.margin = null;
         byProperty.push(ortak);
@@ -132,9 +133,10 @@
         [`Hazırlanma: ${m.generatedAt || ''}`],
         [],
         ['Rakamlar Finans ekranıyla aynı defterden gelir. TOPLAM satırı ekrandaki dönem rakamıdır.'],
-        ['Konaklama cirosu = brüt − misafirden alınan temizlik ücreti − indirim.'],
+        ['Brüt rezervasyon = misafirin ödediği tutar − indirim. OTA komisyonu bu tutardan düşer.'],
+        ['Konaklama cirosu = brüt − misafirden alınan temizlik ücreti − indirim − OTA komisyonu (net).'],
         ['Toplam gelir = konaklama cirosu + temizlik geliri.'],
-        ['OPEX = elle girilen giderler + OTA komisyonu + ödeme komisyonu + yapılmış temizliklerin maliyeti.'],
+        ['OPEX = elle girilen giderler + ödeme komisyonu + yapılmış temizliklerin maliyeti. OTA komisyonu gelirden düştüğü için gidere tekrar yazılmaz.'],
         ['Net kâr = toplam gelir − OPEX − CAPEX. Kâr marjı = net kâr / toplam gelir.'],
         ['Ay sınırını kesen rezervasyonun geliri gecelere bölünür; her ay yalnız kendi gecelerinin payını alır.'],
         [`Dönemde gider kaydı yoksa net kâr ve marj "—" yazılır (${OLCULEMEYEN}). Kapatılmış ayda 0 gider gerçek 0'dır.`],

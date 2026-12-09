@@ -882,7 +882,7 @@ async function gelirTablosuDavranisi() {
   check(t.monthly.map(r => r.label).join() === 'Ağustos 2026,Eylül 2026,Ekim 2026' && /Kısmi ay/.test(t.monthly[0].note)
     && Math.abs(toplamAy - t.total.totalRevenue) < 0.05 && Math.abs(t.total.totalRevenue - e.totalRevenue) < 0.05,
     'L-196c Ozel aralik: aylara bolunur (uclar kismi), aylar toplami = TOPLAM = ekran', JSON.stringify({ toplamAy, t: t.total.totalRevenue, e: e.totalRevenue }));
-  check(t.monthly[0].totalRevenue > 0 && Math.abs(t.monthly[0].netRoomRevenue - (50000 - 1500 - 1000) * 2 / 5) < 0.05,
+  check(t.monthly[0].totalRevenue > 0 && Math.abs(t.monthly[0].netRoomRevenue - (50000 - 1500 - 1000 - 5000) * 2 / 5) < 0.05,
     'L-196d Ay sinirini kesen rezervasyonun geliri gecelere bolunur (Agustos 2/5 pay)');
 
   App.setCurrentFilter({ period: '2026-10', villa: 'b' });
@@ -1362,7 +1362,8 @@ async function rezervasyonOdemeDavranisi() {
   const murtaza = { id: 'murtaza', checkIn: '2026-10-30', checkOut: '2026-11-03', gross: 40000, discount: 0, cleanFee: 0, otaComm: 0, status: 'CONFIRMED' };
   const murtazaGorev = { bookingId: 'murtaza', status: 'PLANNED', amount: 2500, date: '2026-11-03' };
   const a = App.computeReservationRowEconomics(ayse, ayseGorev, '2026-10-01', '2026-10-31');
-  check(a.gross === 40000 && a.netRoomRevenue === 37500 && a.discount === 2500 && a.commission === 5812.5 && a.cleaningCost === 2500 && a.remaining === 29187.5,
+  // K-05: ciro komisyon sonrasi nettir (40.000 - 2.500 - 5.812,5); kalan degismez.
+  check(a.gross === 40000 && a.netRoomRevenue === 31687.5 && a.discount === 2500 && a.commission === 5812.5 && a.cleaningCost === 2500 && a.remaining === 29187.5,
     'L-227a Satir: brut, indirim, komisyon, temizlik ve kalan onizlemeyle ayni (29.187,50)', JSON.stringify(a));
   const ekim = App.computeReservationRowEconomics(murtaza, murtazaGorev, '2026-10-01', '2026-10-31');
   const kasim = App.computeReservationRowEconomics(murtaza, murtazaGorev, '2026-11-01', '2026-11-30');
@@ -1373,8 +1374,8 @@ async function rezervasyonOdemeDavranisi() {
   const iptal = App.computeReservationRowEconomics({ ...ayse, status: 'CANCELLED' }, ayseGorev, '2026-10-01', '2026-10-31');
   check(iptal.cancelled && iptal.gross === 0 && iptal.remaining === 0 && iptal.cleaningCost === 0, 'L-227d Iptal satiri hesaba girmez');
   const ozet = App.computeReservationListSummary({ rows: [{ booking: ayse, cleaningTask: ayseGorev }, { booking: murtaza, cleaningTask: murtazaGorev }], rangeStart: '2026-10-01', rangeEnd: '2026-10-31' });
-  check(ozet.netRoomRevenue === 57500 && ozet.gross === 60000 && ozet.deductions === 2500 + 5812.5 + 2500 && ozet.remaining === 49187.5,
-    'L-227e Liste ozeti: brut 60.000, ciro 57.500, kesintiler, kalan satirlarin toplami', JSON.stringify(ozet));
+  check(ozet.netRoomRevenue === 51687.5 && ozet.gross === 60000 && ozet.deductions === 2500 + 5812.5 + 2500 && ozet.remaining === 49187.5,
+    'L-227e Liste ozeti: brut 60.000, ciro 51.687,5 (net), kesintiler, kalan satirlarin toplami', JSON.stringify(ozet));
   // Gercek render: satirda donem payi, ciro, kesintiler ve kalan yazilir.
   const ay = App.getCurrentMonthKey();
   App.setAppData({ villas: { V: { id: 'p1', name: 'TEST Villa' } }, expenses: [], bookingChannels: [], bookingPayments: [], bookingPaymentBalances: [],
@@ -1388,8 +1389,8 @@ async function rezervasyonOdemeDavranisi() {
   check(/data-label="Ciro"/.test(satir) && /data-label="Kesintiler"/.test(satir) && /İndirim −2\.500 ₺/.test(satir) && /Komisyon −5\.812,5 ₺/.test(satir)
     && /Temizlik −2\.500 ₺ \(planlı\)/.test(satir) && /29\.187,5 ₺/.test(satir),
     'L-227f Liste satiri ciro, indirim, komisyon, planli temizlik ve kalani gosterir', satir.slice(0, 600));
-  check(/Ciro<\/dt><dd class="lex-kpi__value">37\.500 TL/.test(pill) && /Brüt 40\.000 TL/.test(pill) && /Kalan \(tahmini\)/.test(pill),
-    'L-227g Ozet cubugu brut, ciro (indirim sonrasi), kesinti ve kalani ayri yazar', pill);
+  check(/Ciro<\/dt><dd class="lex-kpi__value">31\.688 TL/.test(pill) && /Brüt 40\.000 TL/.test(pill) && /Kalan \(tahmini\)/.test(pill),
+    'L-227g Ozet cubugu brut, ciro (komisyon ve indirim sonrasi), kesinti ve kalani ayri yazar', pill);
   check((html.match(/<th[^>]*>(Brüt \(₺\)|Ciro \(₺\)|Kesintiler|Kalan \(₺\))<\/th>/g) || []).length === 4 && /colspan="9"/.test(app),
     'L-227h Tablo basliklari ve bos durum yeni sutun sayisiyla uyumlu');
   const panel = functionBody(app, 'function openBookingDetailsPanel(');

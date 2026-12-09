@@ -191,10 +191,11 @@ const yazmalar = (istemci, tablo) =>
     ortamKur(EKIM(), kaydedenIstemci());
     const m = App.computeMonthActuals('2031-10');
     // Ciro = net konaklama geliri; toplam gelir ayri (ENVANTER Finans 1, A1-G3).
-    yakin(m.totalIncome, (30000 - 3000) * 2 / 3, 'Ekim toplam gelir (2/3 gece)');
-    yakin(m.ciro, (30000 - 1500 - 3000) * 2 / 3, 'Ekim cirosu = net konaklama geliri (2/3 gece)');
-    yakin(m.opex, 2400 * 2 / 3 + 1000 + 500, 'Ekim OPEX = OTA payı + yapılmış temizlik + elle');
-    yakin(m.roomRevenue, (30000 - 1500 - 3000) * 2 / 3, 'Ekim net oda geliri');
+    // K-05: OTA komisyonu (2400) gelirden duser, OPEX'e girmez.
+    yakin(m.totalIncome, (30000 - 3000 - 2400) * 2 / 3, 'Ekim toplam gelir (2/3 gece, komisyon sonrasi)');
+    yakin(m.ciro, (30000 - 1500 - 3000 - 2400) * 2 / 3, 'Ekim cirosu = net konaklama geliri (2/3 gece)');
+    yakin(m.opex, 1000 + 500, 'Ekim OPEX = yapılmış temizlik + elle (OTA yok)');
+    yakin(m.roomRevenue, (30000 - 1500 - 3000 - 2400) * 2 / 3, 'Ekim net oda geliri');
   });
 
   await test('L-37 Önceki dönem karşılaştırması aynı formülden gelir (tahakkuk + gider alanı)', async () => {
@@ -215,7 +216,7 @@ const yazmalar = (istemci, tablo) =>
     for (const k of ['totalRevenue', 'netRoomRevenue', 'totalOpex', 'netProfit', 'cleaningCost', 'soldNights']) {
       yakin(f[k], m[k], k);
     }
-    yakin(f.adr, (30000 - 1500 - 3000) / 3, 'ADR = net oda geliri / gece');
+    yakin(f.adr, (30000 - 1500 - 3000 - 2400) / 3, 'ADR = net oda geliri / gece');
   });
 
   // --- Temizlik defteri (K-04 durum modeli, L-27 … L-31) ------------------------
@@ -497,15 +498,16 @@ const yazmalar = (istemci, tablo) =>
     v.villas = { A: { id: PROP_A, slug: 'A' }, B: { id: PROP_B, slug: 'B' } };
     v.bookings.push({ id: 'b9', villa: 'B', propertyId: PROP_B, checkIn: '2031-05-20', checkOut: '2031-05-21', gross: 5000, status: 'CONFIRMED' });
     ortamKur(v, kaydedenIstemci());
-    yakin(App.computeMonthActuals('2031-05', 'A').totalIncome, 30000, 'A toplam gelir');
-    yakin(App.computeMonthActuals('2031-05').totalIncome, 35000, 'portföy toplam gelir');
+    // K-05: A'daki Airbnb komisyonu (2.000) gelirden duser.
+    yakin(App.computeMonthActuals('2031-05', 'A').totalIncome, 28000, 'A toplam gelir');
+    yakin(App.computeMonthActuals('2031-05').totalIncome, 33000, 'portföy toplam gelir');
     // Ciro temizlik ucretini (A'da 2.000) icermez.
-    yakin(App.computeMonthActuals('2031-05', 'A').ciro, 28000, 'A ciro');
-    yakin(App.computeMonthActuals('2031-05').ciro, 33000, 'portföy ciro');
+    yakin(App.computeMonthActuals('2031-05', 'A').ciro, 26000, 'A ciro');
+    yakin(App.computeMonthActuals('2031-05').ciro, 31000, 'portföy ciro');
     // Aylik KPI tablosu sadelikte kalkti (Analiz'de); performans ayni secili
     // mulkle computeMonthActuals'i cagirir.
     assert.match(kaynak37, /const actuals = computeMonthActuals\(monthKey, secili\)/);
-    yakin(App.computeMonthPerformance('2031-05', 'A').ciro, 28000, 'A ciro (performans)');
+    yakin(App.computeMonthPerformance('2031-05', 'A').ciro, 26000, 'A ciro (performans)');
   });
 
   await test('L-37 Boş bırakılan hedef 0 değil null yazılır', async () => {

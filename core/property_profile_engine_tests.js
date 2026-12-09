@@ -42,7 +42,8 @@ const report = Engine.buildPropertyReport({
   expenses: [{ propertyId: 'p1', amount: 3000, type: 'OPEX' }, { propertyId: 'p2', amount: 999999 }],
   cleaningTasks: []
 });
-assert.strictEqual(report.netRoomRevenue, 20000);
-assert.strictEqual(report.totalOpex, 4000);
+// K-05: OTA komisyonu (1000) gelirden duser, OPEX'e girmez.
+assert.strictEqual(report.netRoomRevenue, 19000);
+assert.strictEqual(report.totalOpex, 3000);
 assert.strictEqual(report.soldNights, 2);
 console.log('[PASS] Mülk profili koordinatı istemcide okur ve raporu tek defterden üretir');
