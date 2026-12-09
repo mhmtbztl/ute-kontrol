@@ -1,7 +1,13 @@
-# phase127 — net rezervasyon geliri (K-05)
+# phase127 + phase129 — net rezervasyon geliri (K-05)
 
-**Dosya:** `supabase/migration_phase127_net_booking_revenue.sql`
-**Durum:** test projesine uygulandı (09.12.2026); üretim **kullanıcı onayı bekliyor**.
+**Dosyalar:** `supabase/migration_phase129_net_booking_revenue_fix.sql` (önce), `supabase/migration_phase127_net_booking_revenue.sql` (sonra)
+**Durum:** ikisi de test projesine uygulandı (09.12.2026); üretim **kullanıcı onayı bekliyor**.
+
+> **phase127 üretimde tek başına çalışmaz (09.12.2026'da denendi, geri alındı):** `55006 cannot ALTER TABLE "bookings"
+> because it has pending trigger events`. Geri doldurma, ertelenmiş `trg_booking_finance_consistency` olaylarını
+> kuyruğa bırakıyor; aynı işlemdeki `ENABLE TRIGGER` reddediliyor. Test projesinde o an rezervasyon yoktu.
+> phase129 aynı işi düzeltilmiş geri doldurmayla yapar. Test projesinde verili, geri alınan bir işlemde ölçüldü:
+> phase127 tek başına 55006 verdi; phase129 geçti, ardından phase127 hatasız bitti; `updated_at` değişmedi.
 
 ## Ne yapar
 - `bookings`'e üç sütun: `net_booking_amount` (brüt − indirim − OTA komisyonu), `commission_rate`,
@@ -19,13 +25,13 @@
 karşılaştırma fark gösterir. Rezervasyon kaydı iki durumda da kırılmaz.
 
 ## Uygulama
-1. Supabase Dashboard → SQL Editor → `supabase/migration_phase127_net_booking_revenue.sql` dosyasının **tamamını**
-   yapıştırıp çalıştırın (bu .md dosyasını değil).
-2. Beklenen: hatasız tamamlanma ("Success. No rows returned" ya da `PHASE 127 OK`). Hata olursa işlem geri alınır,
-   hiçbir şey değişmez.
+1. SQL Editor → `supabase/migration_phase129_net_booking_revenue_fix.sql` dosyasının **tamamı** → çalıştır.
+2. Aynı şekilde `supabase/migration_phase127_net_booking_revenue.sql` → çalıştır (geri dolduracak satır kalmadığı için
+   hatasız biter ve kendini `schema_migrations`'a yazar).
+3. Beklenen: ikisi de "Success". Hata olursa işlem geri alınır, hiçbir şey değişmez.
 
 ## Doğrulama (salt okunur)
-- `schema_migrations` içinde `127 phase127_net_booking_revenue`.
+- `schema_migrations` içinde `127 phase127_net_booking_revenue` ve `129 phase129_net_booking_revenue_fix`.
 - `bookings?select=net_booking_amount&limit=0` → 42703 değil.
 - `npm run production:readiness` BAŞARILI.
 

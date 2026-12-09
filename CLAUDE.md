@@ -1094,8 +1094,12 @@ Paket: `docs/PHASE115_DEPLOY_PACKAGE.md`.
 işaretini temizlik sürerken yazar (`set_cleaning_manager_marks`, Z'ye dokunmaz) ve `cleaning_task_executions` canlı
 yayına eklenir; phase125: `income_entries.category`. İkisi de göç yokken istemciyi kırmaz. Canlı süitler 16/16 ve 7/7.
 
-**phase127 (`migration_phase127_net_booking_revenue.sql`, K-05 net rezervasyon geliri) 9 Aralık 2026'da test projesine
-uygulandı; üretimde BEKLİYOR.** Sütunlar tetikleyiciyle dolar, rezervasyon RPC imzaları değişmez: göç yokken kayıt
+**phase127 (`migration_phase127_net_booking_revenue.sql`, K-05 net rezervasyon geliri) ve düzeltmesi phase129 9 Aralık 2026'da
+test projesine uygulandı; üretimde BEKLİYOR (sıra: önce 129, sonra 127).** phase127 üretimde `55006 pending trigger events` ile
+durdu: geri doldurma ertelenmiş `trg_booking_finance_consistency` olaylarını kuyruğa atıyor, aynı işlemde `ALTER TABLE …
+ENABLE TRIGGER` reddediliyor; test projesinde rezervasyon olmadığı için görünmedi. **Tuzak:** ertelenmiş kısıt tetikleyicisi
+olan tabloda aynı işlemde DML'den sonra `ALTER TABLE` yapmayın ya da önce `SET CONSTRAINTS ALL IMMEDIATE`; göçü boş tabloda
+değil verili (geri alınan) bir işlemde deneyin. phase129 aynı işi düzeltilmiş yapar ve idempotenttir. Sütunlar tetikleyiciyle dolar, rezervasyon RPC imzaları değişmez: göç yokken kayıt
 kırılmaz. Sıra: **önce göç, sonra kod** (göç yokken istemci net, sunucu kapanışı brüt hesaplar; kapanış karşılaştırması
 fark gösterir). Geri doldurma `trg_set_updated_at`'i kapatıp açar (içe aktarım geri alma `updated_at`'e bakar).
 Rapor gövdeleri phase109 gibi yerinde yamalanır; desen bulunmazsa `PHASE127_REPORT_BODY_CHANGED` ile durur. Test
