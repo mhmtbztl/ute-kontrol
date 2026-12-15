@@ -30,7 +30,8 @@
     "marketing:economics-worker": "node scripts/run_marketing_economics_worker.js",
     "test:browser:ads": "node scripts/ads_import_browser_test.js",
     "test:browser:links": "node scripts/one_click_links_browser_test.js",
-    "test:browser:collection": "node scripts/booking_collection_browser_test.js"
+    "test:browser:collection": "node scripts/booking_collection_browser_test.js",
+    "test:browser:finance-close": "node scripts/finance_goals_month_close_browser_test.js"
   },
   "keywords": [],
   "author": "",

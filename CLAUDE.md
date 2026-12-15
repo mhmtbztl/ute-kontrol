@@ -277,6 +277,13 @@ eskiden form panelin arkasında kalıyordu); takvim kutusu ve liste satırı pan
 **phase131 test projesine ve 16 Aralık 2026'da kullanıcı tarafından üretime uygulandı; üretimde doğrulandı** (`production:readiness` BAŞARILI, `schema_migrations` 131). Ağı `phase131_booking_collection_live_tests` 17/17,
 `npm run test:browser:collection` (1280 + 390 px, 72 kontrol).
 
+**Finans hedefleri ve toplu kapanış (kullanıcı 16.12.2026, göç yok).** Finans kartları kayıtlı hedefi kendi satırında yazar
+(ciro, net kâr, gider tavanı, ADR, doluluk + RevPAR; `renderFinanceTargetLines`); hedef yoksa satır gizlidir. Ciro hedefi dönem
+toplamıdır, diğerleri yalnız tek ay seçiliyken. Dönem Durumu'nda "Geçmiş ayları kapat (N)": liste `pendingCloseMonths` =
+görev motorunun `monthNeedsClose` kuralı (bitmiş, kapanmamış, gecesi olan ay); her ay ayrı `close_monthly_period_atomic`,
+reddedilen ay nedeniyle satırında kalır, diğerleri kapanır. Mülk adı/kodu alanlarında tarayıcı önerisi kapalı
+(`autocomplete="off"`; sıfırlamadan sonra Chrome eski adları öneriyordu). Ağı `npm run test:browser:finance-close`.
+
 K-04 sözleşmesi (kullanıcı kararı 23–25 Eylül 2026; phase45) — **OTA satırları K-05 ile değişti**:
 ```
 Brüt Oda Geliri = brüt − misafirden alınan temizlik ücreti

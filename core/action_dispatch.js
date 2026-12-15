@@ -72,7 +72,7 @@
     'openEditCleaningTaskModal', 'openExcelFilePicker', 'openExpenseModal', 'openGoalsModal',
     'openGuestProfileModal', 'eraseGuestPersonalData', 'sendGuestMarketingMessage', 'openGuestRebookingWhatsApp', 'toggleGuestUnlinkedPanel', 'openGuestUnlinkedPanel', 'linkUnlinkedBookingGuest', 'linkAllUnlinkedBookingsWithPhone', 'openHelpModal', 'openImportModal', 'openOnboardingStep',
     'openInviteMemberModal', 'openQuickLeadCapture', 'syncGoalProfitFromMargin', 'syncGoalMarginFromProfit', 'refreshPropertyReport', 'saveOperationalPerson', 'editOperationalPerson', 'cancelOperationalPersonEdit', 'toggleOperationalPersonActive', 'openMaintModal', 'openChatGptQuestionModal', 'openQuickBookingModal',
-    'openMonthCloseModal', 'openMonthReopenModal', 'openLeadWhatsApp', 'inspectCleaningExecution',
+    'openMonthCloseModal', 'openMonthCloseBulkModal', 'closeMonthCloseBulkModal', 'submitMonthCloseBulk', 'openMonthReopenModal', 'openLeadWhatsApp', 'inspectCleaningExecution',
     'openNewCleaningTaskModal', 'openCopyPreviousExpensesPanel', 'openPropertyModal', 'openPropertyOtaManager', 'openPropertyChannelForm', 'closePropertyChannelForm', 'updateChannelListingHelp', 'savePropertyChannelListing', 'archivePropertyChannelListing', 'copyPropertyChannelLinks', 'openResetModal', 'downloadTenantBackup', 'saveMemberPermissionsFromModal', 'closeMemberPermissionsModal', 'resetMemberPermissionsToRole', 'onMemberPermissionToggle',
     'openSettingsSection', 'openPropertyColorPicker', 'selectSettingsSection', 'openImportConvertPrompt',  'openUserNotification', 'openWhatsAppModal', 'parseWhatsAppMessage', 'payCleanerDebt', 'printCurrentReport', 'askChatGptFromCurrentReport',
     'promptEditTaskAmount',  'renderExpensesTable', 'renderManageBookingsTable',

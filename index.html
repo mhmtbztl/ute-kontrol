@@ -17,7 +17,7 @@
   <meta http-equiv="Expires" content="0">
   <!-- Gece/Gunduz: tema stil sayfasindan once secilir (yanip sonme olmaz); yazi tipi sistemindir -->
   <script src="core/theme.js?v=81e24fd9"></script>
-  <link rel="stylesheet" href="style.css?v=9dd918e6">
+  <link rel="stylesheet" href="style.css?v=c1d68d99">
   <link rel="stylesheet" href="analytics.css?v=336d108b">
   <script src="supabase.umd.js?v=3810661a"></script>
   <script src="core/xlsx_import_worker.js?v=b0939d47"></script>
@@ -453,6 +453,7 @@
             <p class="sub-text" id="monthCloseDetail" data-lx-style="margin:4px 0 0; font-size:11px;">—</p>
           </div>
           <div data-lx-style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" id="monthCloseBulkBtn" data-onclick="openMonthCloseBulkModal()" hidden>Geçmiş ayları kapat</button>
             <button type="button" class="btn btn-secondary btn-sm" id="monthCloseBtn" data-onclick="openMonthCloseModal()">Bu Ayı Kapat</button>
             <button type="button" class="btn btn-secondary btn-sm" id="monthReopenBtn" data-onclick="openMonthReopenModal()" hidden>Dönemi Yeniden Aç</button>
           </div>
@@ -469,6 +470,7 @@
           </div>
           <div class="kpi-value" id="finActualRevenue">—</div>
           <div class="kpi-meta">
+            <span class="fin-kpi-target" id="finRevTarget" hidden></span>
             <span class="kpi-trend positive" id="finRevTargetDelta">—</span>
             <button type="button" class="lex-link-inline" id="finGoalLink" data-ledger-write-only data-onclick="goTo('goals')" hidden>Hedef gir</button>
             <span id="finRevMoM">—</span>
@@ -482,6 +484,7 @@
           </div>
           <div class="kpi-value" id="finNetProfit">—</div>
           <div class="kpi-meta">
+            <span class="fin-kpi-target" id="finProfitTarget" hidden></span>
             <span class="kpi-trend positive" id="finNetMarginLabel">—</span>
             <button type="button" class="lex-link-inline" id="finExpenseLink" data-ledger-write-only data-onclick="goTo('expense')" hidden>Gider ekle</button>
             <span id="finNetProfitMoM">—</span>
@@ -495,6 +498,7 @@
           </div>
           <div class="kpi-value" id="finTotalExpense">—</div>
           <div class="kpi-meta">
+            <span class="fin-kpi-target" id="finExpenseTarget" hidden></span>
             <span class="kpi-trend negative" id="finExpenseRatio">—</span>
             <span id="finExpenseMoM">—</span>
             <div id="finAutoDerivedCost" class="sub-text" data-lx-style="font-size:11px; margin-top:6px; color:#93C5FD;"></div>
@@ -508,6 +512,7 @@
           </div>
           <div class="kpi-value" id="finSoldNights">—</div>
           <div class="kpi-meta">
+            <span class="fin-kpi-target" id="finAdrTarget" hidden></span>
             <span class="kpi-trend positive" id="finAvgRevPerNight">—</span>
             <span id="finNightsMoM">—</span>
           </div>
@@ -520,6 +525,7 @@
           </div>
           <div class="kpi-value" id="finOccupancy">—</div>
           <div class="kpi-meta">
+            <span class="fin-kpi-target" id="finOccupancyTarget" hidden></span>
             <span class="kpi-trend positive" id="finRevpar">—</span>
             <span id="finCapacityNote">—</span>
           </div>
@@ -1918,6 +1924,30 @@
   <!-- ======================================================= -->
   <!-- MODAL: AYI KAPAT                                        -->
   <!-- ======================================================= -->
+  <div class="modal-backdrop" id="monthCloseBulkModal">
+    <div class="modal-card" data-lx-style="max-width: 560px;">
+      <div class="modal-header">
+        <h3>Geçmiş ayları kapat</h3>
+        <button class="close-btn" data-onclick="closeMonthCloseBulkModal()">&times;</button>
+      </div>
+      <form id="monthCloseBulkForm" data-onsubmit="submitMonthCloseBulk(event)">
+        <div data-lx-style="padding: 20px;">
+          <p class="sub-text" data-lx-style="margin-top:0; font-size:12px;">
+            Kapatmak, ayın rakamlarını mühürler: o aya düşen rezervasyon, gider ve temizlik kayıtları artık değiştirilemez ve
+            ayın ciro, gider ve kârı kapanış anındaki haliyle saklanır. Muhasebeye verdiğiniz rakam sonradan yanlışlıkla değişmez.
+            Gerekirse işletme sahibi gerekçe yazarak ayı yeniden açabilir.
+          </p>
+          <div id="monthCloseBulkList" class="month-close-bulk-list">—</div>
+          <div id="monthCloseBulkError" class="auth-error-msg" data-lx-style="display:none; margin-top:12px;"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-onclick="closeMonthCloseBulkModal()">Vazgeç</button>
+          <button type="submit" class="btn btn-primary" id="monthCloseBulkSubmitBtn">Seçili ayları kapat</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div class="modal-backdrop" id="monthCloseModal">
     <div class="modal-card" data-lx-style="max-width: 560px;">
       <div class="modal-header">
@@ -3223,12 +3253,12 @@
         <input type="hidden" id="propEditKey">
         <div class="form-group" data-lx-style="margin-bottom: 12px;">
           <label data-lx-style="font-size: 11px; color: #C7C7CC; font-weight: 600; display: block; margin-bottom: 4px;">Villa / Mülk Adı:</label>
-          <input type="text" id="propName" placeholder="Örn: Sunset Luxury Villa, Doğa Villa" required data-lx-style="width: 100%; padding: 8px 12px; background: var(--bg-input); border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; color: #fff;">
+          <input type="text" id="propName" autocomplete="off" placeholder="Örn: Sunset Luxury Villa, Doğa Villa" required data-lx-style="width: 100%; padding: 8px 12px; background: var(--bg-input); border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; color: #fff;">
         </div>
         <div class="form-row" data-lx-style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;">
           <div class="form-group">
             <label data-lx-style="font-size: 11px; color: #C7C7CC; font-weight: 600; display: block; margin-bottom: 4px;">Sistem Kodu (Tekil):</label>
-            <input type="text" id="propKey" placeholder="Örn: SUNSET" required data-lx-style="width: 100%; padding: 8px 12px; background: var(--bg-input); border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; color: #fff; text-transform: uppercase;">
+            <input type="text" id="propKey" autocomplete="off" placeholder="Örn: SUNSET" required data-lx-style="width: 100%; padding: 8px 12px; background: var(--bg-input); border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; color: #fff; text-transform: uppercase;">
           </div>
           <div class="form-group">
             <label data-lx-style="font-size: 11px; color: #C7C7CC; font-weight: 600; display: block; margin-bottom: 4px;">Kapasite (Kişi):</label>
@@ -3481,7 +3511,7 @@
       <form id="onboardingForm" data-onsubmit="handleOnboardingSubmit(event)">
         <div class="form-group" data-lx-style="margin-bottom: 12px;">
           <label data-lx-style="font-size: 11px; color: #C7C7CC; font-weight: 600; display: block; margin-bottom: 4px;">Villa / Mülk Adı:</label>
-          <input type="text" id="onboardPropName" placeholder="Örn: Sunset Luxury Villa, Doğa Villa 1" required data-lx-style="width: 100%; padding: 8px 12px; background: var(--bg-input); border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; color: #fff;">
+          <input type="text" id="onboardPropName" autocomplete="off" placeholder="Örn: Sunset Luxury Villa, Doğa Villa 1" required data-lx-style="width: 100%; padding: 8px 12px; background: var(--bg-input); border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; color: #fff;">
         </div>
         <div class="form-row" data-lx-style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;">
           <div class="form-group">
@@ -3647,7 +3677,7 @@
   <script src="core/mobile_shell.js?v=8979ea0a"></script>
   <script src="core/notification_feed.js?v=941306f6"></script>
   <script src="core/command_search.js?v=1b9dbcc9"></script>
-  <script src="core/action_dispatch.js?v=9e5e394a"></script>
+  <script src="core/action_dispatch.js?v=a96168e2"></script>
   <script src="core/booking_finance.js?v=08717440"></script>
   <script src="core/booking_finance_ui.js?v=9645bf0a"></script>
   <script src="core/permission_matrix.js?v=e3a3cef2"></script>
@@ -3657,7 +3687,7 @@
   <script src="core/lex_ui.js?v=d7b70a28"></script>
   <script src="core/color_picker.js?v=8457ca4c"></script>
   <script src="core/task_page.js?v=83a423dc"></script>
-  <script src="app.js?v=5b2d744d"></script>
+  <script src="app.js?v=c24abdea"></script>
   <script src="core/property_analysis_context_ui.js?v=cac26629"></script>
   <script src="core/marketing_ui.js?v=18887ae8"></script>
 </body>
