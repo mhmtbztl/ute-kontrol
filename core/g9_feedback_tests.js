@@ -418,7 +418,8 @@ async function asama4Davranisi() {
     'L-184a Kapora odeme defterine DEPOSIT olarak yazilir', JSON.stringify(dep));
   check(await App.recordBookingDeposit('x', 0, null, null) === '' , 'L-184b Kapora yoksa yazma yapilmaz');
   check(/id="resDeposit"/.test(html) && /id="quickBookingDeposit"/.test(html), 'L-184c Rezervasyon ve hizli rezervasyon formunda kapora alani var');
-  check(/if \(deposit > 0\) ekUyari \+= await recordBookingDeposit\(savedBooking\.id/.test(read('app.js')), 'L-184d Rezervasyon kaydi kaporayi yazar');
+  // 15.12.2026: ilk tahsilat rezervasyonla tek islemde (phase131); goc yoksa ayni kimlikle ikinci adimda.
+  check(/if \(initialPayment && !savedBooking\.initialPaymentRecorded\) ekUyari \+= await recordBookingDeposit\(savedBooking\.id, initialPayment\)/.test(read('app.js')), 'L-184d Rezervasyon kaydi kaporayi yazar');
 
   // L-185 (M15) — kar hedefi oranla
   sahteDom({ goalRevenue: '300000', goalMarginPct: '35', goalNetProfit: '' });
@@ -1236,8 +1237,11 @@ async function rezervasyondanMisafirDavranisi() {
 
   const html = read('index.html');
   const ayrinti = (html.match(/<details class="booking-optional-details">[\s\S]*?<\/details>/) || [''])[0];
-  check(/id="resGuestPhone"/.test(html) && !/id="resGuestPhone"/.test(ayrinti) && !/id="resGuestEmail"/.test(ayrinti),
-    'L-221h Rezervasyon formunda telefon/e-posta "Istege bagli ayrintilar" icinde saklanmaz');
+  // Kullanici 15.12.2026: telefon, e-posta, kisi sayisi ve notlar "Ek bilgiler" altinda (L-221h'nin
+  // yerine gecer). Misafir defteri baglantisi alanin notunda yazar; alan doldurulursa profil yine olusur.
+  check(/id="resGuestPhone"/.test(ayrinti) && /id="resGuestEmail"/.test(ayrinti) && /id="resPax"/.test(ayrinti) && /id="resNotes"/.test(ayrinti)
+    && /<summary>Ek bilgiler<\/summary>/.test(ayrinti) && /Misafirler defterine eklenir/.test(ayrinti),
+    'L-221h Telefon, e-posta, kisi sayisi ve notlar "Ek bilgiler" altinda; misafir defteri notu korunur');
   const eylem = read('core/action_dispatch.js');
   check(['toggleGuestUnlinkedPanel', 'linkUnlinkedBookingGuest', 'linkAllUnlinkedBookingsWithPhone'].every(ad => eylem.includes(`'${ad}'`)),
     'L-221i Panel eylemleri izin listesinde');
@@ -1389,12 +1393,13 @@ async function rezervasyonOdemeDavranisi() {
   check(/data-label="Ciro"/.test(satir) && /data-label="Kesintiler"/.test(satir) && /İndirim −2\.500 ₺/.test(satir) && /Komisyon −5\.812,5 ₺/.test(satir)
     && /Temizlik −2\.500 ₺ \(planlı\)/.test(satir) && /29\.187,5 ₺/.test(satir),
     'L-227f Liste satiri ciro, indirim, komisyon, planli temizlik ve kalani gosterir', satir.slice(0, 600));
-  check(/Ciro<\/dt><dd class="lex-kpi__value">31\.688 TL/.test(pill) && /Brüt 40\.000 TL/.test(pill) && /Kalan \(tahmini\)/.test(pill),
+  check(/Ciro<\/dt><dd class="lex-kpi__value">31\.688 TL/.test(pill) && /Brüt 40\.000 TL/.test(pill) && /Giderler sonrası kalan \(tahmini\)/.test(pill)
+    && /Dönemde alınan tahsilat/.test(pill) && /Kalan tahsilat<\/dt>/.test(pill) && /Listelenen rezervasyonların açık bakiyesi/.test(pill),
     'L-227g Ozet cubugu brut, ciro (komisyon ve indirim sonrasi), kesinti ve kalani ayri yazar', pill);
-  check((html.match(/<th[^>]*>(Brüt \(₺\)|Ciro \(₺\)|Kesintiler|Kalan \(₺\))<\/th>/g) || []).length === 4 && /colspan="9"/.test(app),
+  check((html.match(/<th[^>]*>(Brüt \(₺\)|Ciro \(₺\)|Kesintiler|Giderler sonrası kalan|Tahsil edilen|Kalan tahsilat)<\/th>/g) || []).length === 6 && /colspan="11"/.test(app),
     'L-227h Tablo basliklari ve bos durum yeni sutun sayisiyla uyumlu');
   const panel = functionBody(app, 'function openBookingDetailsPanel(');
-  check(/computeReservationRowEconomics\(booking, cleaning/.test(panel) && /'İndirim'/.test(panel) && /Kalan \(tahmini\)/.test(panel) && !/'Net oda geliri'/.test(panel),
+  check(/computeReservationRowEconomics\(booking, cleaning/.test(panel) && /'İndirim'/.test(panel) && /Giderler sonrası kalan \(tahmini\)/.test(panel) && !/'Net oda geliri'/.test(panel),
     'L-227i Rezervasyon ayrintisi ayni hesapla indirim, komisyon, temizlik maliyeti ve kalani gosterir');
 
   // L-228 (M53): takvim kucuk kaliyordu.
@@ -1410,7 +1415,8 @@ async function rezervasyonOdemeDavranisi() {
   const ayarli = [App.channelTakesDeposit('AIRBNB'), App.channelTakesDeposit('WHATSAPP'), App.channelTakesDeposit('BOOKING')];
   check(JSON.stringify(varsayilan) === '[false,false,true]' && JSON.stringify(ayarli) === '[true,false,false]',
     'L-229a Kapora: ayar yoksa dogrudan kanal alir, OTA almaz; isletme ayari kanal bazinda bunu degistirir', JSON.stringify({ varsayilan, ayarli }));
-  check(/const kaporaAlinir = channelTakesDeposit\(booking\.channel\)/.test(panel) && /kaporaAlinir \? '<option value="DEPOSIT">Kapora<\/option>' : ''/.test(panel),
+  const tahsilatHtml = functionBody(app, 'function bookingCollectionSectionHtml(');
+  check(/const kaporaAlinir = channelTakesDeposit\(booking\.channel\)/.test(tahsilatHtml) && /\(kaporaAlinir \? `<option value="DEPOSIT"/.test(tahsilatHtml),
     'L-229b Odeme takibi kapora almayan kanalda "Kapora" secenegi sunmaz');
   const kanalDegisti = functionBody(app, 'function handleBookingChannelChange(');
   check(/syncBookingDepositVisibility\(\)/.test(kanalDegisti) && /saveBookingDepositChannels\(event\)/.test(fin) && /cloudSaveTenantSetting\('booking_deposit_channels'/.test(fin)

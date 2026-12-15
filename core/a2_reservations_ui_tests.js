@@ -48,8 +48,12 @@ test('Liste karar bilgilerini korur; A3 ödeme takibi ortak SidePanel ayrıntıs
   assert.match(source, /function openBookingDetailsPanel/);
   assert.match(source, /SidePanel\.open/);
   const panelSource = source.match(/function openBookingDetailsPanel[\s\S]*?\n}/)?.[0] || '';
-  assert.match(panelSource, /Ödeme takibi/);
-  assert.match(panelSource, /booking_payment_balances|bookingPaymentBalances/);
+  // 15.12.2026: tahsilat ozeti panelin ustunde, tek hesaptan (bookingCollectionSummary).
+  assert.match(panelSource, /bookingCollectionSectionHtml\(booking\)/);
+  const tahsilatSource = source.match(/function bookingCollectionSectionHtml[\s\S]*?\n}/)?.[0] || '';
+  assert.match(tahsilatSource, /Ödeme takibi/);
+  assert.match(tahsilatSource, /bookingCollectionSummary\(booking\)/);
+  assert.match(source, /function bookingCollectionSummary[\s\S]*?bookingPayments/);
 });
 
 test('Liste filtresi ortak DateRangePicker range kipini kullanır', () => {

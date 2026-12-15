@@ -17,7 +17,7 @@
   <meta http-equiv="Expires" content="0">
   <!-- Gece/Gunduz: tema stil sayfasindan once secilir (yanip sonme olmaz); yazi tipi sistemindir -->
   <script src="core/theme.js?v=81e24fd9"></script>
-  <link rel="stylesheet" href="style.css?v=d42ceeec">
+  <link rel="stylesheet" href="style.css?v=9dd918e6">
   <link rel="stylesheet" href="analytics.css?v=336d108b">
   <script src="supabase.umd.js?v=3810661a"></script>
   <script src="core/xlsx_import_worker.js?v=b0939d47"></script>
@@ -784,6 +784,12 @@
           <select id="rezChannelFilter" aria-label="Kanal filtresi" class="lex-select" data-onchange="renderManageBookingsTable()">
             <option value="ALL" selected>Tüm kanallar</option>
           </select>
+          <select id="rezInvoiceFilter" aria-label="Fatura durumu filtresi" class="lex-select" data-onchange="renderManageBookingsTable()">
+            <option value="ALL" selected>Tüm fatura durumları</option>
+            <option value="UNSPECIFIED">Fatura: Belirtilmedi</option>
+            <option value="NOT_ISSUED">Fatura: Kesilmedi</option>
+            <option value="ISSUED">Fatura: Kesildi</option>
+          </select>
         </div>
         <div id="rezTableSummaryPill" class="rez-summary" aria-live="polite"></div>
 
@@ -798,7 +804,9 @@
                 <th title="Misafirin ödediği tutarın seçili döneme düşen payı (geceye göre bölünür)">Brüt (₺)</th>
                 <th title="Net oda geliri: brüt − indirim − temizlik geliri − vergi − OTA komisyonu.">Ciro (₺)</th>
                 <th title="İndirim, vergi, OTA/POS komisyonu ve bu döneme düşen temizlik maliyeti">Kesintiler</th>
-                <th title="Tahmini: ciro + temizlik geliri − komisyon − bu döneme düşen temizlik maliyeti (planlı temizlik dahil)">Kalan (₺)</th>
+                <th title="Tahmini: ciro + temizlik geliri − komisyon − bu döneme düşen temizlik maliyeti (planlı temizlik dahil)">Giderler sonrası kalan</th>
+                <th title="Bu rezervasyona kaydedilen ödemelerin toplamı (ödeme tarihinden bağımsız, rezervasyonun tamamı)">Tahsil edilen</th>
+                <th title="Tahsil edilecek toplam (brüt − indirim − OTA komisyonu) − tahsil edilen. Temizlik ve diğer giderler düşülmez.">Kalan tahsilat</th>
                 <th>Durum</th>
               </tr>
             </thead>
@@ -2364,27 +2372,14 @@
       <form id="bookingForm" novalidate data-onsubmit="saveBooking(event)">
         <input type="hidden" id="resEditId">
         <input type="hidden" id="resGuestId">
+        <!-- Sade giris (15.12.2026): ilk ekranda villa, tarihler, misafir, kanal ve tutar.
+             Ek bilgiler ve finansal detaylar kapali gelir; acmadan kaydedilebilir. -->
         <div class="booking-essential-grid">
           <div class="form-group">
             <label for="resVilla">Villa</label>
             <select id="resVilla" required data-onchange="handleBookingPropertyFinanceChange()">
               <!-- updateAllVillaDropdowns() musterinin mulkleriyle doldurur -->
             </select>
-          </div>
-          <div class="form-group">
-            <label for="resGuest">Misafir adı</label>
-            <input type="text" id="resGuest" placeholder="Örn: Ahmet Yılmaz" required autocomplete="name">
-          </div>
-          <!-- Misafir defteri kisiyi telefon/e-postayla tanir (phase27); alanlar
-               "Istege bagli ayrintilar" icinde saklıydi, profil hic olusmuyordu (G9 M50). -->
-          <div class="form-group">
-            <label for="resGuestPhone">Misafir telefonu</label>
-            <input type="tel" inputmode="tel" id="resGuestPhone" placeholder="Örn: 0532 123 45 67" autocomplete="tel">
-            <small class="field-note">Telefon veya e-posta girilirse misafir, Misafirler defterine eklenir; tekrar gelişleri tanınır.</small>
-          </div>
-          <div class="form-group">
-            <label for="resGuestEmail">Misafir e-postası</label>
-            <input type="email" inputmode="email" id="resGuestEmail" placeholder="ornek@email.com" autocomplete="email">
           </div>
           <div class="form-group daterange-group">
             <label for="resDateRangeBtn">Konaklama tarihleri</label>
@@ -2415,37 +2410,9 @@
             <input type="hidden" id="resCheckIn">
             <input type="hidden" id="resCheckOut">
           </div>
-          <div class="form-group booking-amount-group">
-            <div class="lex-chips booking-entry-mode" role="group" aria-label="Tutar türü">
-              <button type="button" class="lex-tab is-selected" data-entry-mode="NET" aria-pressed="true" data-onclick="setBookingEntryMode('NET')">Net</button>
-              <button type="button" class="lex-tab" data-entry-mode="GROSS" aria-pressed="false" data-onclick="setBookingEntryMode('GROSS')">Brüt</button>
-            </div>
-            <small id="resEntryModeNote" class="field-note" role="status"></small>
-            <label for="resNetAmount">Net tutar — size kalan (₺)</label>
-            <input type="number" step="0.01" min="0" inputmode="decimal" id="resNetAmount" placeholder="Örn: 34000" data-oninput="handleBookingNetAmountInput()">
-            <label for="resGross">Brüt tutar — misafirin ödediği (₺)</label>
-            <input type="number" step="0.01" inputmode="decimal" id="resGross" placeholder="Örn: 40000" required data-oninput="handleBookingGrossFinanceInput()">
-            <small id="resGrossExplanation" class="field-note">Temizlik geliri bu tutara dahildir. İndirim ayrıca düşülür.</small>
-            <small id="resPriceCalendarHint" class="field-note" data-lx-style="display:none"></small>
-          </div>
-          <div class="form-group" id="resDepositGroup">
-            <label for="resDeposit">Alınan kapora (₺)</label>
-            <div data-lx-style="display:flex; gap:6px;">
-              <input type="number" inputmode="decimal" id="resDeposit" min="0" step="0.01" placeholder="Alınmadıysa boş" data-lx-style="flex:1;">
-              <select id="resDepositMethod" aria-label="Kapora ödeme yöntemi" data-lx-style="max-width:130px;">
-                <option value="">Yöntem —</option>
-                <option value="BANK_TRANSFER">Havale/EFT</option>
-                <option value="CASH">Nakit</option>
-                <option value="CARD">Kart</option>
-                <option value="OTA">OTA</option>
-                <option value="OTHER">Diğer</option>
-              </select>
-            </div>
-            <small class="field-note">Ödeme takibine "Kapora" olarak yazılır; ciroyu değiştirmez. Sonraki ödemeler rezervasyon ayrıntısındaki <strong>Ödeme takibi</strong>nden girilir.</small>
-          </div>
           <div class="form-group">
-            <label for="resPax">Kişi sayısı</label>
-            <input type="number" inputmode="numeric" id="resPax" min="1" step="1" required placeholder="Kişi sayısını girin">
+            <label for="resGuest">Misafir adı</label>
+            <input type="text" id="resGuest" placeholder="Örn: Ahmet Yılmaz" required autocomplete="name">
           </div>
           <div class="form-group">
             <label for="resChannel">Rezervasyon kanalı</label>
@@ -2459,13 +2426,93 @@
               <option value="PHONE">Telefon (%0)</option>
             </select>
           </div>
+          <div class="form-group booking-amount-group">
+            <div class="lex-chips booking-entry-mode" role="group" aria-label="Tutar türü">
+              <button type="button" class="lex-tab is-selected" data-entry-mode="NET" aria-pressed="true" data-onclick="setBookingEntryMode('NET')">Net</button>
+              <button type="button" class="lex-tab" data-entry-mode="GROSS" aria-pressed="false" data-onclick="setBookingEntryMode('GROSS')">Brüt</button>
+            </div>
+            <small id="resEntryModeNote" class="field-note" role="status"></small>
+            <label for="resNetAmount">Net tutar — size kalan (₺)</label>
+            <input type="number" step="0.01" min="0" inputmode="decimal" id="resNetAmount" placeholder="Örn: 34000" data-oninput="handleBookingNetAmountInput()">
+            <label for="resGross">Brüt tutar — misafirin ödediği (₺)</label>
+            <input type="number" step="0.01" inputmode="decimal" id="resGross" placeholder="Örn: 40000" required data-oninput="handleBookingGrossFinanceInput()">
+            <small id="resGrossExplanation" class="field-note">Temizlik geliri bu tutara dahildir. İndirim ayrıca düşülür.</small>
+            <small id="resPriceCalendarHint" class="field-note" data-lx-style="display:none"></small>
+          </div>
+          <!-- Ilk tahsilat: rezervasyonla ayni kayit isleminde yazilir (phase131).
+               Kapali gelir; secilmezse baska alan istenmez. -->
+          <div class="form-group booking-payment-received" id="resDepositGroup">
+            <label class="booking-payment-toggle" for="resPaymentReceived">
+              <input type="checkbox" id="resPaymentReceived" data-onchange="toggleBookingPaymentReceived()">
+              <span>Ödeme aldım</span>
+            </label>
+            <div id="resPaymentFields" class="booking-payment-received-fields" hidden>
+              <div class="form-group">
+                <label for="resDeposit">Tahsil edilen tutar (₺)</label>
+                <input type="number" inputmode="decimal" id="resDeposit" min="0" step="0.01" placeholder="Kapora için kısmi tutar girebilirsiniz">
+                <button type="button" class="lex-link-inline" data-onclick="fillBookingDepositFull()">Tamamı ödendi</button>
+                <small id="resDepositDueNote" class="field-note"></small>
+              </div>
+              <div class="form-group">
+                <label for="resDepositDate">Ödeme tarihi</label>
+                <input type="date" id="resDepositDate">
+              </div>
+              <div class="form-group">
+                <label for="resDepositMethod">Ödeme yöntemi (isteğe bağlı)</label>
+                <select id="resDepositMethod">
+                  <option value="">Yöntem —</option>
+                  <option value="BANK_TRANSFER">Havale/EFT</option>
+                  <option value="CASH">Nakit</option>
+                  <option value="CARD">Kart</option>
+                  <option value="OTA">OTA</option>
+                  <option value="OTHER">Diğer</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="resDepositNote">Ödeme notu (isteğe bağlı)</label>
+                <input type="text" id="resDepositNote" maxlength="1000">
+              </div>
+            </div>
+            <small class="field-note">Ödeme takibine yazılır; ciroyu değiştirmez. Sonraki ödemeler rezervasyon ayrıntısındaki <strong>Tahsilat ekle</strong>’den girilir.</small>
+          </div>
         </div>
 
         <details class="booking-optional-details">
-          <summary>İsteğe bağlı ayrıntılar</summary>
+          <summary>Ek bilgiler</summary>
           <div class="booking-optional-grid">
+            <!-- Misafir defteri kisiyi telefon/e-postayla tanir (phase27). -->
             <div class="form-group">
-              <label for="resGuestLanguage">İletişim Dili</label>
+              <label for="resGuestPhone">Misafir telefonu</label>
+              <input type="tel" inputmode="tel" id="resGuestPhone" placeholder="Örn: 0532 123 45 67" autocomplete="tel">
+              <small class="field-note">Telefon veya e-posta girilirse misafir, Misafirler defterine eklenir; tekrar gelişleri tanınır.</small>
+            </div>
+            <div class="form-group">
+              <label for="resGuestEmail">Misafir e-postası</label>
+              <input type="email" inputmode="email" id="resGuestEmail" placeholder="ornek@email.com" autocomplete="email">
+            </div>
+            <div class="form-group">
+              <label for="resPax">Kişi sayısı (isteğe bağlı)</label>
+              <input type="number" inputmode="numeric" id="resPax" min="1" step="1" placeholder="Bilinmiyorsa boş bırakın">
+            </div>
+            <div class="form-group">
+              <label for="resInvoiceStatus">Fatura durumu</label>
+              <select id="resInvoiceStatus">
+                <option value="UNSPECIFIED" selected>Belirtilmedi</option>
+                <option value="NOT_ISSUED">Kesilmedi</option>
+                <option value="ISSUED">Kesildi</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="resStatus">Rezervasyon durumu</label>
+              <select id="resStatus">
+                <option value="CONFIRMED">Onaylandı</option>
+                <option value="CHECKED_IN">İçeride (Konaklıyor)</option>
+                <option value="CHECKED_OUT">Tamamlandı</option>
+                <option value="CANCELLED">İptal Edildi</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="resGuestLanguage">İletişim dili</label>
               <select id="resGuestLanguage">
                 <option value="tr">Türkçe</option>
                 <option value="en">English</option>
@@ -2474,12 +2521,22 @@
                 <option value="ar">العربية</option>
               </select>
             </div>
+            <div class="form-group booking-notes-group">
+              <label for="resNotes">Notlar</label>
+              <textarea id="resNotes" rows="2" maxlength="2000" placeholder="Rezervasyonla ilgili not"></textarea>
+            </div>
             <div class="form-group" data-lx-style="justify-content: flex-end;">
               <label for="resGuestMarketingOptIn" data-lx-style="display:flex; gap:8px; align-items:flex-start; cursor:pointer;">
                 <input type="checkbox" id="resGuestMarketingOptIn" data-lx-style="width:auto; margin-top:2px;">
                 <span>Kampanya iletişimi izni alındı<small class="field-note" data-lx-style="display:block;">İşlemsel konaklama mesajlarından ayrıdır; yalnız açık onay varsa işaretleyin.</small></span>
               </label>
             </div>
+          </div>
+        </details>
+
+        <details class="booking-finance-details">
+          <summary>Finansal detaylar</summary>
+          <div class="booking-optional-grid">
             <div class="form-group">
               <label for="resCommissionRate">OTA Komisyon Oranı (%)</label>
               <input type="number" inputmode="decimal" id="resCommissionRate" step="0.01" min="0" max="50" placeholder="Kanala göre otomatik" data-oninput="syncCommissionFromRate()">
@@ -2505,17 +2562,7 @@
               <input type="number" step="0.01" inputmode="decimal" id="resCleanCost" placeholder="Örn: 1200 — bilinmiyorsa boş" data-oninput="markBookingCleaningManual()">
               <small class="field-note note-expense">▼ <strong>Gider kalemi.</strong> Temizlik defterine planlı görev olarak yazılır; temizlik <strong>yapıldı</strong> işaretlenince gider olur. Misafir gelmezse gider oluşmaz.</small>
             </div>
-            <div class="form-group">
-              <label for="resStatus">Rezervasyon Durumu</label>
-              <select id="resStatus">
-                <option value="CONFIRMED">Onaylandı</option>
-                <option value="CHECKED_IN">İçeride (Konaklıyor)</option>
-                <option value="CHECKED_OUT">Tamamlandı</option>
-                <option value="CANCELLED">İptal Edildi</option>
-              </select>
-            </div>
           </div>
-        </details>
         <section class="booking-finance-options" aria-label="Rezervasyon finans ayrıntıları">
           <div class="form-group"><label for="resDiscount">İndirim (₺)</label><input id="resDiscount" type="number" min="0" step="0.01" data-oninput="calculateLivePreview()"></div>
           <label class="finance-toggle"><input id="resTaxEnabled" type="checkbox" data-onchange="toggleBookingFinanceSections()"> Vergileri hesapla</label>
@@ -2564,6 +2611,7 @@
           <p id="resFinanceCompleteness" class="field-note"></p>
           <div id="resPostExpenses" hidden><label for="resExpensePostDate">Gerçekleşen gider tarihi</label><input type="date" id="resExpensePostDate"><button type="button" class="btn btn-secondary" data-onclick="postBookingExtraExpenses()">Kaydedilmiş giderleri deftere aktar</button><p class="field-note">Önce rezervasyonu kaydedin. Tekrar aktarım yeni kopya oluşturmaz; mevcut gider tarihini değiştirmez.</p></div>
         </div>
+        </details>
 
         <div class="modal-footer" data-lx-style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
           <button type="button" id="resDeleteBtn" class="btn btn-danger" data-lx-style="display: none; background: #FF453A; border: none; font-size: 12px; padding: 8px 14px; border-radius: 6px; color: #fff; cursor: pointer;" data-onclick="handleBookingDeleteFromModal()">Rezervasyonu Sil</button>
@@ -3130,7 +3178,7 @@
               </div>
               <div class="form-group">
                 <label data-lx-style="font-size: 11px; color: var(--text-muted);">Kişi Sayısı</label>
-                <input type="number" id="waParsedPax" min="1" inputmode="numeric" placeholder="Mesajdan algılanmadıysa girin" data-lx-style="width: 100%; padding: 8px 10px; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #fff; font-size: 13px;">
+                <input type="number" id="waParsedPax" min="1" inputmode="numeric" placeholder="Bilinmiyorsa boş bırakın" data-lx-style="width: 100%; padding: 8px 10px; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #fff; font-size: 13px;">
               </div>
               <div class="form-group">
                 <label data-lx-style="font-size: 11px; color: var(--text-muted);">Notlar</label>
@@ -3539,8 +3587,8 @@
           <label>Misafir adı<input id="quickBookingGuest" required autocomplete="name"></label>
           <div class="quick-booking-dates"><label>Giriş tarihi<input id="quickBookingCheckIn" type="date" required></label><label>Çıkış tarihi<input id="quickBookingCheckOut" type="date" required></label></div>
           <label><span id="quickBookingAmountLabel">Net tutar — size kalan (₺)</span><input id="quickBookingGross" type="number" inputmode="decimal" min="0" step="0.01" required></label>
-          <label>Alınan kapora (₺)<input id="quickBookingDeposit" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Alınmadıysa boş"></label>
-          <label>Kişi sayısı<input id="quickBookingPax" type="number" inputmode="numeric" min="1" step="1" required></label>
+          <label>Tahsil edilen tutar (₺)<input id="quickBookingDeposit" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Alınmadıysa boş"></label>
+          <label>Kişi sayısı (isteğe bağlı)<input id="quickBookingPax" type="number" inputmode="numeric" min="1" step="1" placeholder="Bilinmiyorsa boş"></label>
           <label>Rezervasyon kanalı<select id="quickBookingChannel" required data-onchange="syncQuickBookingDepositVisibility()"><option value="WHATSAPP">WhatsApp</option><option value="AIRBNB">Airbnb</option><option value="BOOKING">Booking.com</option><option value="INSTAGRAM">Instagram</option><option value="WEBSITE">Web sitesi</option><option value="REPEAT">Tekrar misafir</option><option value="PHONE">Telefon</option></select></label>
         </div>
         <p class="sub-text">Bu form temel bilgileri kaydeder. Temizlik ücreti ve maliyeti, komisyon ve vergi sonra eklenir: rezervasyon ayrıntısında «Düzenle».</p>
@@ -3599,17 +3647,17 @@
   <script src="core/mobile_shell.js?v=8979ea0a"></script>
   <script src="core/notification_feed.js?v=941306f6"></script>
   <script src="core/command_search.js?v=1b9dbcc9"></script>
-  <script src="core/action_dispatch.js?v=a90c2873"></script>
+  <script src="core/action_dispatch.js?v=9e5e394a"></script>
   <script src="core/booking_finance.js?v=08717440"></script>
   <script src="core/booking_finance_ui.js?v=9645bf0a"></script>
   <script src="core/permission_matrix.js?v=e3a3cef2"></script>
-  <script src="core/tenant_backup_export.js?v=5aadcdb1"></script>
+  <script src="core/tenant_backup_export.js?v=7e165d00"></script>
   <script src="core/ui_dialog.js?v=ba104c37"></script>
   <script src="core/team_tasks.js?v=e92498bb"></script>
   <script src="core/lex_ui.js?v=d7b70a28"></script>
   <script src="core/color_picker.js?v=8457ca4c"></script>
   <script src="core/task_page.js?v=83a423dc"></script>
-  <script src="app.js?v=6165bfd6"></script>
+  <script src="app.js?v=5b2d744d"></script>
   <script src="core/property_analysis_context_ui.js?v=cac26629"></script>
   <script src="core/marketing_ui.js?v=18887ae8"></script>
 </body>

@@ -1557,8 +1557,11 @@ async function createBooking(bookingInput) {
     throw new Error('Misafir adı boş bırakılamaz.');
   }
 
-  const pax = normalizePositiveInteger(bookingInput.pax);
-  if (pax === null) {
+  // Kisi sayisi istege bagli (phase131): bos = bilinmiyor (null); yazildiysa pozitif tam sayi.
+  const paxGirdi = bookingInput.pax;
+  const paxBos = paxGirdi === undefined || paxGirdi === null || String(paxGirdi).trim() === '';
+  const pax = paxBos ? null : normalizePositiveInteger(paxGirdi);
+  if (!paxBos && pax === null) {
     throw new Error('Kişi sayısı pozitif bir tam sayı olmalıdır.');
   }
   const status = normalizeBookingStatus(bookingInput.status);
@@ -1638,6 +1641,7 @@ async function createBooking(bookingInput) {
   let attempts = 0;
   let lastError = null;
   let createdRow = null;
+  let initialPaymentRecorded = false;
 
   while (attempts < 3) {
     attempts++;
@@ -1660,9 +1664,10 @@ async function createBooking(bookingInput) {
         p_net_room_revenue: payload.net_room_revenue,
         p_status: payload.status,
         p_notes: payload.notes
-      }, bookingInput.financeInput);
+      }, bookingInput.financeInput, null, bookingInput.initialPayment || null);
       if (!rpcRes.error && rpcRes.data) {
         data = rpcRes.data;
+        initialPaymentRecorded = rpcRes.paymentRecorded === true;
       } else if (rpcRes.error) {
         // RPC BILINCLI olarak reddettiyse (yetki, kapali donem, dogrulama)
         // onun mesaji kullaniciya gider. Eskiden HER hatada ayni satir
@@ -1704,6 +1709,7 @@ async function createBooking(bookingInput) {
 
   if (!createdRow) {
     console.error('createBooking DB error:', lastError);
+    if (isPaxRequiredByOldSchema(lastError)) throw new Error(PAX_SCHEMA_MESSAGE);
     if (lastError?.code === '23505') {
       throw new Error('Bu rezervasyon kodu ile kayıtlı bir işlem zaten mevcut.');
     }
@@ -1727,13 +1733,19 @@ async function createBooking(bookingInput) {
     if (!exists) {
       appData.bookings.push(createdBooking);
     }
+    // Ilk tahsilat rezervasyonla ayni islemde yazildi (phase131): ekran hemen gostersin.
+    const odeme = bookingInput.initialPayment;
+    if (initialPaymentRecorded && odeme && !(appData.bookingPayments || []).some(p => String(p.id) === String(odeme.id))) {
+      appData.bookingPayments = (appData.bookingPayments || []).concat([{ ...odeme, booking_id: createdBooking.id, tenant_id: tenantId }]);
+    }
     // Kayit VERITABANINA YAZILDI. Bundan sonraki ekran hatasi kaydi basarisiz
     // gostermemeli: eskiden renderAll firlatirsa kullanici "kaydedilemedi"
     // goruyor, tekrar deneyince cakisma hatasi aliyordu (L-35).
     refreshAfterPersistedWrite();
   }
 
-  return createdBooking;
+  // Cagiran ikinci adimda tahsilati yazip yazmayacagini buradan bilir (bellekteki kayda yazilmaz).
+  return { ...createdBooking, initialPaymentRecorded };
 }
 
 async function updateBooking(bookingId, bookingInput) {
@@ -1887,6 +1899,7 @@ async function updateBooking(bookingId, bookingInput) {
 
   if (error) {
     console.error('updateBooking DB error:', error);
+    if (isPaxRequiredByOldSchema(error)) throw new Error(PAX_SCHEMA_MESSAGE);
     if (error.code === '23P01' ||
         error.message?.includes('exclude_overlapping_bookings') ||
         error.message?.includes('OVERBOOKING_CONFLICT') ||
@@ -1925,10 +1938,22 @@ function bookingPaymentCommissionFromFinance(booking) {
   return deger === undefined || deger === null || !Number.isFinite(Number(deger)) ? null : Number(deger);
 }
 
-async function callBookingFinanceRpc(name, args, input, existingFinance) {
+// phase131 oncesi bookings.pax NOT NULL: bos kisi sayisi 23502 ile reddedilir.
+const PAX_SCHEMA_MESSAGE = 'Kişi sayısını boş bırakmak için veritabanı güncellemesi (phase131) henüz uygulanmadı. Şimdilik kişi sayısını girin.';
+function isPaxRequiredByOldSchema(err) {
+  return !!err && err.code === '23502' && /pax/.test(String(err.message || '') + String(err.details || ''));
+}
+
+async function callBookingFinanceRpc(name, args, input, existingFinance, initialPayment) {
   if (!input) return supabaseClient.rpc(name, args);
   const payload = {};
   Object.entries(args).forEach(([key, value]) => { payload[key.slice(2)] = value; });
+  // Yeni rezervasyon + ilk tahsilat tek islemde (phase131). Fonksiyon yoksa normal yola
+  // dusulur; cagiran tahsilati ayni kimlikle ikinci adimda yazar (paymentRecorded false).
+  if (initialPayment && !args.p_booking_id) {
+    const birlikte = await supabaseClient.rpc('save_booking_finance_with_payment', { p_booking: payload, p_input: input, p_payment: initialPayment });
+    if (!birlikte.error || birlikte.error.code !== 'PGRST202') return { ...birlikte, paymentRecorded: !birlikte.error && !!birlikte.data };
+  }
   const result = await supabaseClient.rpc('save_booking_finance', {
     p_booking: payload, p_input: input, p_booking_id: args.p_booking_id || null
   });
@@ -8556,8 +8581,11 @@ async function refreshBookingPaymentData(bookingId) {
   syncNotificationFeed().catch(err => console.error('Bildirimler yenilenemedi:', err));
 }
 
+let bookingPaymentSaving = false;
 async function saveBookingPayment(bookingId) {
   if (!canWriteSalesRole(activeTenant?.role)) return false;
+  if (bookingPaymentSaving) return false; // cift tiklama
+  const booking = (appData.bookings || []).find(item => String(item.id) === String(bookingId));
   const amount = Number(document.getElementById('bookingPaymentAmount')?.value);
   const paidOn = document.getElementById('bookingPaymentDate')?.value || '';
   const kind = document.getElementById('bookingPaymentKind')?.value || '';
@@ -8567,22 +8595,50 @@ async function saveBookingPayment(bookingId) {
     if (typeof showToast === 'function') showToast('⚠️ Tutar, tarih ve ödeme türünü kontrol edin.', 'error');
     return false;
   }
+  const ozet = bookingCollectionSummary(booking);
+  if (ozet && ozet.remaining !== null && roundMoney(amount) > ozet.remaining) {
+    const evet = await uiAskConfirm({ title: 'Kalan tahsilattan fazla', message: `Girilen ${amount.toLocaleString('tr-TR')} ₺, kalan tahsilattan (${ozet.remaining.toLocaleString('tr-TR')} ₺) fazla. Yine de kaydedilsin mi?`, okText: 'Kaydet' });
+    if (!evet) return false;
+  }
+  // Tekrar deneme anahtari: form acilinca uretilir; ayni anahtarla ikinci yazma
+  // birincil anahtara takilir (23505) ve "zaten kaydedildi" sayilir.
+  const form = document.getElementById('bookingPaymentForm');
+  if (form && !form.dataset.paymentId) form.dataset.paymentId = newClientUuid();
+  const paymentId = form?.dataset.paymentId || newClientUuid();
+  const btn = document.getElementById('bookingPaymentSaveBtn');
+  bookingPaymentSaving = true;
+  if (btn) btn.disabled = true;
   try {
     requireCloudForWrite('Rezervasyon ödemesi', getActiveTenantId());
-    const { error } = await supabaseClient.from('booking_payments').insert({
-      tenant_id: getActiveTenantId(), booking_id: bookingId, paid_on: paidOn,
-      amount, kind, method, note
-    });
-    if (error) throw error;
-    await refreshBookingPaymentData(bookingId);
-    openBookingDetailsPanel(bookingId);
-    renderManageBookingsTable();
+    const row = { id: paymentId, tenant_id: getActiveTenantId(), booking_id: bookingId, paid_on: paidOn, amount, kind, method, note };
+    const { error } = await supabaseClient.from('booking_payments').insert(row);
+    if (error && error.code !== '23505') throw error;
+    await refreshAfterBookingPayment(bookingId, row);
     if (typeof showToast === 'function') showToast('✅ Ödeme kaydedildi. Ciro değişmedi.', 'success');
     return true;
   } catch (error) {
     if (typeof showToast === 'function') showToast('⚠️ Ödeme kaydedilemedi: ' + getFriendlyAuthErrorMessage(error), 'error');
     return false;
+  } finally {
+    bookingPaymentSaving = false;
+    if (btn) btn.disabled = false;
   }
+}
+
+/** Tahsilat yazildiktan sonra panel, liste ve takvim sayfa yenilenmeden guncellenir. */
+async function refreshAfterBookingPayment(bookingId, writtenRow) {
+  try {
+    await refreshBookingPaymentData(bookingId);
+  } catch (err) {
+    // Yazma basarili; yalniz yeniden okuma dustu. Bellekte satir eklenir ki ekran gercegi gostersin.
+    console.error('Ödeme yazıldı; yeniden okuma başarısız:', err);
+    if (writtenRow && !(appData.bookingPayments || []).some(p => String(p.id) === String(writtenRow.id))) {
+      appData.bookingPayments = (appData.bookingPayments || []).concat([{ ...writtenRow }]);
+    }
+  }
+  if (typeof SidePanel !== 'undefined' && SidePanel.isOpen && SidePanel.isOpen()) openBookingDetailsPanel(bookingId);
+  if (typeof renderManageBookingsTable === 'function') renderManageBookingsTable();
+  if (typeof renderTapeChart === 'function') renderTapeChart();
 }
 
 async function deleteBookingPayment(paymentId, bookingId) {
@@ -8591,9 +8647,8 @@ async function deleteBookingPayment(paymentId, bookingId) {
   try {
     const { error } = await supabaseClient.from('booking_payments').delete().eq('id', paymentId);
     if (error) throw error;
-    await refreshBookingPaymentData(bookingId);
-    openBookingDetailsPanel(bookingId);
-    renderManageBookingsTable();
+    appData.bookingPayments = (appData.bookingPayments || []).filter(p => String(p.id) !== String(paymentId));
+    await refreshAfterBookingPayment(bookingId, null);
     return true;
   } catch (error) {
     if (typeof showToast === 'function') showToast('⚠️ Ödeme silinemedi: ' + getFriendlyAuthErrorMessage(error), 'error');
@@ -8612,7 +8667,7 @@ function bookingCleaningSectionHtml(booking, cleaning, cleaningStatus) {
   if (!cleaning) {
     if (isBulkSummaryBooking(booking)) return '';
     const ekle = canWriteSalesRole(activeTenant?.role) && !iptal
-      ? ` <button type="button" class="lex-link-inline" data-onclick="editBooking(decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Temizlik maliyetini gir</button>` : '';
+      ? ` <button type="button" class="lex-link-inline" data-onclick="editBookingFromPanel(decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Temizlik maliyetini gir</button>` : '';
     return `<section class="booking-cleaning"><h3>Temizlik</h3><p class="sub-text">Bu rezervasyonun temizlik görevi yok; maliyet bilinmiyor.${ekle}</p></section>`;
   }
   const api = getOperationsApi();
@@ -8675,56 +8730,201 @@ async function bookingCleaningAction(action, bookingId) {
   return ok;
 }
 
+// Tahsilat tek hesap (15.12.2026): detay paneli, rezervasyon listesi ve takvim bilgi
+// karti bu fonksiyondan okur. Tahsil edilecek = brut − indirim − OTA komisyonu
+// (K-05 net rezervasyon geliri; sunucuda booking_payment_balances.amount_due ile ayni).
+// Temizlik maliyeti ve isletme giderleri DUSULMEZ. Odemeler tarihine bakilmadan
+// rezervasyonun tamamina yazilir (kasimda alinan kapora aralik satirinda da gorunur);
+// gecelere bolunmez. Odeme ciroyu degistirmez. Iptal rezervasyon tahsilat beklemez.
+function bookingCollectionSummary(booking) {
+  if (!booking) return null;
+  const id = String(booking.id);
+  const payments = (appData.bookingPayments || []).filter(p => String(p.booking_id) === id).slice()
+    .sort((a, b) => String(a.paid_on || '').localeCompare(String(b.paid_on || ''))
+      || String(a.created_at || '').localeCompare(String(b.created_at || '')));
+  const paid = roundMoney(payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0));
+  const cancelled = String(booking.status || '').toUpperCase() === 'CANCELLED';
+  const due = cancelled ? null
+    : roundMoney((Number(booking.gross) || 0) - (Number(booking.discount) || 0) - (Number(booking.otaComm) || 0));
+  return {
+    netRevenue: due,
+    due,
+    paid,
+    remaining: due === null ? null : roundMoney(Math.max(0, due - paid)),
+    overpaid: due === null ? 0 : roundMoney(Math.max(0, paid - due)),
+    cancelled,
+    payments
+  };
+}
+
+// Fatura durumu (phase131): satir yok = Belirtilmedi. Tahsilattan bagimsizdir.
+const BOOKING_INVOICE_LABELS = Object.freeze({ UNSPECIFIED: 'Belirtilmedi', NOT_ISSUED: 'Kesilmedi', ISSUED: 'Kesildi' });
+function bookingInvoiceOf(booking) {
+  const row = booking ? (appData.bookingInvoiceStatus || []).find(r => String(r.booking_id) === String(booking.id)) : null;
+  if (!row || !BOOKING_INVOICE_LABELS[row.status]) return { status: 'UNSPECIFIED', invoiceDate: null, invoiceNumber: null };
+  return { status: row.status, invoiceDate: row.invoice_date || null, invoiceNumber: row.invoice_number || null };
+}
+
+function bookingCollectionSectionHtml(booking) {
+  const c = bookingCollectionSummary(booking);
+  const money = value => value == null ? '—' : `${Number(value).toLocaleString('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} ₺`;
+  const yazabilir = canWriteSalesRole(activeTenant?.role);
+  const tile = (label, value, sub = '', fox = 'info') => `<div class="lex-kpi fox-card fox-card--${fox}"><dt>${escapeHtml(label)}</dt><dd class="lex-kpi__value">${escapeHtml(value)}</dd>${sub ? `<dd class="lex-kpi__sub">${escapeHtml(sub)}</dd>` : ''}</div>`;
+  const ozet = `<dl class="lex-kpis lex-kpis--fox booking-collection-summary">`
+    + tile('Net rezervasyon geliri', c.cancelled ? '— (iptal)' : money(c.netRevenue), 'Tahsil edilecek toplam · OTA komisyonu düşülmüş', 'revenue')
+    + tile('Tahsil edilen', money(c.paid), `${c.payments.length} ödeme kaydı`, 'income')
+    + tile('Kalan tahsilat', c.cancelled ? '—' : money(c.remaining), c.overpaid > 0 ? `${money(c.overpaid)} fazla tahsil edildi` : '', c.remaining > 0 ? 'expense' : 'income')
+    + '</dl>';
+  const iptalNotu = c.cancelled && c.paid > 0
+    ? `<p class="sub-text fox-text-expense">Rezervasyon iptal edildi; alınan ${money(c.paid)} misafire iade edilmeli ya da başka bir rezervasyona mahsup edilmelidir.</p>` : '';
+
+  const inv = bookingInvoiceOf(booking);
+  const faturaSecenek = Object.entries(BOOKING_INVOICE_LABELS).map(([v, l]) => `<option value="${v}"${v === inv.status ? ' selected' : ''}>${l}</option>`).join('');
+  const faturaHtml = yazabilir
+    ? `<div class="booking-invoice" data-invoice-booking="${escapeHtml(String(booking.id))}">
+        <label class="booking-payment-field">Fatura durumu<select id="bookingInvoiceStatus" class="form-control" data-onchange="saveBookingInvoiceStatus(decodeURIComponent('${encodeActionArg(String(booking.id))}'))">${faturaSecenek}</select></label>
+        <div class="booking-invoice-issued"${inv.status === 'ISSUED' ? '' : ' hidden'}>
+          <label class="booking-payment-field">Fatura tarihi (isteğe bağlı)<input id="bookingInvoiceDate" class="form-control" type="date" value="${escapeHtml(inv.invoiceDate || '')}"></label>
+          <label class="booking-payment-field">Fatura numarası (isteğe bağlı)<input id="bookingInvoiceNumber" class="form-control" maxlength="60" value="${escapeHtml(inv.invoiceNumber || '')}"></label>
+          <button type="button" class="btn btn-secondary" data-onclick="saveBookingInvoiceStatus(decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Fatura bilgisini kaydet</button>
+        </div>
+        <p class="sub-text">Fatura durumu tahsilattan bağımsızdır; ödeme kaydı oluşturmaz, ciroyu değiştirmez.</p>
+      </div>`
+    : `<div class="booking-detail-row"><span>Fatura durumu</span><strong>${escapeHtml(BOOKING_INVOICE_LABELS[inv.status])}${inv.status === 'ISSUED' && (inv.invoiceDate || inv.invoiceNumber) ? escapeHtml(' · ' + [inv.invoiceDate ? formatTrDate(inv.invoiceDate) : '', inv.invoiceNumber || ''].filter(Boolean).join(' · ')) : ''}</strong></div>`;
+
+  const paymentEngine = getBookingPaymentEngine();
+  const silebilir = canManageTenantRole(activeTenant?.role);
+  const gecmis = c.payments.length ? c.payments.map(payment => {
+    const deleteButton = silebilir
+      ? `<button type="button" class="btn btn-danger btn-sm" data-onclick="deleteBookingPayment(decodeURIComponent('${encodeActionArg(payment.id)}'), decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Sil</button>` : '';
+    return `<div class="booking-payment-row"><div><strong>${escapeHtml(paymentEngine?.kindLabel(payment.kind) || payment.kind || '—')}</strong><span>${escapeHtml(formatTrDate(payment.paid_on))} · ${escapeHtml(paymentEngine?.methodLabel(payment.method) || payment.method || '—')}</span>${payment.note ? `<span>${escapeHtml(payment.note)}</span>` : ''}</div><strong>${money(payment.amount)}</strong>${deleteButton}</div>`;
+  }).join('') : '<div class="empty-state">Henüz ödeme kaydı yok.</div>';
+
+  // Kapora kanal ayarina baglidir (M54): OTA'da platform tahsil eder, kapora
+  // secenegi sunulmaz; varsayilan tur "Kalan", yontem "OTA".
+  const kaporaAlinir = channelTakesDeposit(booking.channel);
+  const otaKanali = !isDirectBookingChannel(booking.channel, appData.bookingChannels);
+  const varsayilanTur = !kaporaAlinir || c.paid > 0 ? 'BALANCE' : 'DEPOSIT';
+  const kindOptions = (kaporaAlinir ? `<option value="DEPOSIT"${varsayilanTur === 'DEPOSIT' ? ' selected' : ''}>Kapora</option>` : '')
+    + `<option value="INTERIM">Ara ödeme</option><option value="BALANCE"${varsayilanTur === 'BALANCE' ? ' selected' : ''}>Kalan</option>`;
+  const methodOptions = [['', 'Yöntem —'], ['CASH', 'Nakit'], ['BANK_TRANSFER', 'Havale/EFT'], ['CARD', 'Kart'], ['OTA', 'OTA'], ['OTHER', 'Diğer']]
+    .map(([v, l]) => `<option value="${v}"${otaKanali && !kaporaAlinir && v === 'OTA' ? ' selected' : ''}>${l}</option>`).join('');
+  const kaporaNotu = kaporaAlinir ? '' : `<p class="sub-text">Bu kanalda kapora alınmıyor; ödemeyi platform aktarır. <button type="button" class="lex-link-inline" data-onclick="goTo('settings:channels')">Ayarlar → Kanallar</button>’dan değiştirebilirsiniz.</p>`;
+  const tahsilatFormu = yazabilir && !c.cancelled ? `<button type="button" class="btn btn-primary booking-payment-open" data-onclick="toggleBookingPaymentForm(true)">Tahsilat ekle</button>
+    <div id="bookingPaymentForm" class="booking-payment-form" hidden>
+      <label class="booking-payment-field">Tür<select id="bookingPaymentKind" class="form-control">${kindOptions}</select></label>
+      <label class="booking-payment-field">Tutar (₺)<input id="bookingPaymentAmount" class="form-control" type="number" min="0.01" step="0.01" inputmode="decimal"></label>
+      <button type="button" class="lex-link-inline booking-payment-fill" data-onclick="fillBookingPaymentRemaining(decodeURIComponent('${encodeActionArg(String(booking.id))}'))"${c.remaining > 0 ? '' : ' disabled'}>Kalanın tamamını al (${escapeHtml(money(c.remaining))})</button>
+      <label class="booking-payment-field">Ödeme tarihi<input id="bookingPaymentDate" class="form-control" type="date" value="${escapeHtml(getTodayStr())}"></label>
+      <label class="booking-payment-field">Yöntem<select id="bookingPaymentMethod" class="form-control">${methodOptions}</select></label>
+      <label class="booking-payment-field booking-payment-note">Not (isteğe bağlı)<input id="bookingPaymentNote" class="form-control" maxlength="1000"></label>
+      <div class="booking-payment-actions"><button type="button" class="btn btn-secondary" data-onclick="toggleBookingPaymentForm(false)">Vazgeç</button><button type="button" class="btn btn-primary" id="bookingPaymentSaveBtn" data-onclick="saveBookingPayment(decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Ödeme ekle</button></div>
+    </div>${kaporaNotu}` : '';
+
+  return `<section class="booking-payments booking-collection"><h3>Tahsilat</h3>${ozet}${iptalNotu}${faturaHtml}${tahsilatFormu}
+    <h4 class="booking-payment-history-title">Ödeme takibi · geçmiş</h4>${gecmis}
+    <p class="sub-text">Ödeme nakit hareketidir; rezervasyon cirosunu değiştirmez. Temizlik ve diğer giderler kalan tahsilatı azaltmaz.</p></section>`;
+}
+
+/** "Tahsilat ekle": form acilir, her acilista yeni tekrar-deneme anahtari uretilir. */
+function toggleBookingPaymentForm(acik) {
+  const form = typeof document !== 'undefined' ? document.getElementById('bookingPaymentForm') : null;
+  if (!form) return false;
+  form.hidden = !acik;
+  const ac = document.querySelector('.booking-payment-open');
+  if (ac) ac.hidden = !!acik;
+  if (acik) {
+    if (!form.dataset.paymentId) form.dataset.paymentId = newClientUuid();
+    document.getElementById('bookingPaymentAmount')?.focus();
+  }
+  return true;
+}
+
+/** "Kalanin tamamini al": guncel bakiye tutar alanina, tur "Kalan". */
+function fillBookingPaymentRemaining(bookingId) {
+  const booking = (appData.bookings || []).find(item => String(item.id) === String(bookingId));
+  const c = bookingCollectionSummary(booking);
+  if (!c || !(c.remaining > 0)) return false;
+  const amount = document.getElementById('bookingPaymentAmount');
+  if (amount) amount.value = String(c.remaining);
+  const kind = document.getElementById('bookingPaymentKind');
+  if (kind) kind.value = 'BALANCE';
+  return true;
+}
+
+/** Istemcide uretilen kimlik: ayni tahsilatin ikinci kez yazilmasini engeller. */
+function newClientUuid() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const hex = () => Math.floor(Math.random() * 16).toString(16);
+  return 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, hex);
+}
+
+async function saveBookingInvoiceStatus(bookingId) {
+  if (!canWriteSalesRole(activeTenant?.role)) return false;
+  const booking = (appData.bookings || []).find(item => String(item.id) === String(bookingId));
+  if (!booking) return false;
+  const status = document.getElementById('bookingInvoiceStatus')?.value || 'UNSPECIFIED';
+  if (!BOOKING_INVOICE_LABELS[status]) return false;
+  const issued = status === 'ISSUED';
+  const invoiceDate = issued ? (document.getElementById('bookingInvoiceDate')?.value || null) : null;
+  const invoiceNumber = issued ? ((document.getElementById('bookingInvoiceNumber')?.value || '').trim() || null) : null;
+  if (invoiceDate && !/^\d{4}-\d{2}-\d{2}$/.test(invoiceDate)) { showToast('⚠️ Fatura tarihi geçerli değil.', 'error'); return false; }
+  if (invoiceNumber && invoiceNumber.length > 60) { showToast('⚠️ Fatura numarası en fazla 60 karakter olabilir.', 'error'); return false; }
+  if (appData.bookingInvoiceSchemaReady === false) {
+    showToast('⚠️ Fatura durumu kaydedilemedi: veritabanı güncellemesi (phase131) henüz uygulanmadı.', 'error');
+    openBookingDetailsPanel(bookingId);
+    return false;
+  }
+  try {
+    requireCloudForWrite('Fatura durumu', getActiveTenantId());
+    const tablo = supabaseClient.from('booking_invoice_status');
+    const { error } = status === 'UNSPECIFIED'
+      ? await tablo.delete().eq('tenant_id', getActiveTenantId()).eq('booking_id', booking.id)
+      : await tablo.upsert({ booking_id: booking.id, tenant_id: getActiveTenantId(), status, invoice_date: invoiceDate, invoice_number: invoiceNumber }, { onConflict: 'booking_id' });
+    if (error) throw error;
+    appData.bookingInvoiceStatus = (appData.bookingInvoiceStatus || []).filter(r => String(r.booking_id) !== String(booking.id))
+      .concat(status === 'UNSPECIFIED' ? [] : [{ booking_id: booking.id, status, invoice_date: invoiceDate, invoice_number: invoiceNumber }]);
+    openBookingDetailsPanel(bookingId);
+    if (typeof renderManageBookingsTable === 'function') renderManageBookingsTable();
+    showToast(`✅ Fatura durumu: ${BOOKING_INVOICE_LABELS[status]}.`, 'success');
+    return true;
+  } catch (error) {
+    const mesaj = isMissingSchemaError(error) ? 'veritabanı güncellemesi (phase131) henüz uygulanmadı' : getFriendlyAuthErrorMessage(error);
+    showToast('⚠️ Fatura durumu kaydedilemedi: ' + mesaj, 'error');
+    openBookingDetailsPanel(bookingId);
+    return false;
+  }
+}
+
 function openBookingDetailsPanel(bookingId) {
   const booking = (appData.bookings || []).find(item => String(item.id) === String(bookingId));
   if (!booking || typeof SidePanel === 'undefined') return false;
+  // Panel duzenleme formunun ustune acilmaz: arkada kalan (kirli olmayan) form kapanir.
+  // Girilmis bilgi tasiyan form birakilir; kaydetmeden kaybolmasin (U-06).
+  const acikForm = typeof document !== 'undefined' ? document.getElementById('bookingModal') : null;
+  if (acikForm && acikForm.classList && acikForm.classList.contains('active') && acikForm.dataset.dirty !== '1'
+    && typeof closeBookingModal === 'function') closeBookingModal();
   const villaName = appData.villas?.[booking.villa]?.name || booking.villa || '—';
   const cleaning = findBookingCleaningTask(booking);
   const lead = (appData.leads || []).find(item => String(item.convertedBookingId || item.converted_booking_id || '') === String(booking.id));
   const cleaningStatus = cleaning
     ? ({ PLANNED: 'Planlandı', DONE: 'Yapıldı', SKIPPED: 'Gerek kalmadı' }[cleaning.status] || cleaning.status || '—')
     : 'Görev yok';
-  const paymentEngine = getBookingPaymentEngine();
-  const payments = (appData.bookingPayments || []).filter(item => String(item.booking_id) === String(booking.id));
-  const balance = (appData.bookingPaymentBalances || []).find(item => String(item.booking_id) === String(booking.id));
-  const money = value => value == null ? '—' : `${Number(value).toLocaleString('tr-TR')} ₺`;
-  const paymentRows = payments.length ? payments.map(payment => {
-    const deleteButton = canManageTenantRole(activeTenant?.role)
-      ? `<button class="btn btn-danger btn-sm" data-onclick="deleteBookingPayment(decodeURIComponent('${encodeActionArg(payment.id)}'), decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Sil</button>`
-      : '';
-    return `<div class="booking-payment-row"><div><strong>${escapeHtml(paymentEngine?.kindLabel(payment.kind) || payment.kind || '—')}</strong><span>${escapeHtml(formatTrDate(payment.paid_on))} · ${escapeHtml(paymentEngine?.methodLabel(payment.method) || payment.method || '—')}</span>${payment.note ? `<span>${escapeHtml(payment.note)}</span>` : ''}</div><strong>${money(payment.amount)}</strong>${deleteButton}</div>`;
-  }).join('') : '<div class="empty-state">Henüz ödeme kaydı yok.</div>';
-  // Kapora kanal ayarina baglidir (M54): OTA'da platform tahsil eder, kapora
-  // secenegi sunulmaz; varsayilan tur "Kalan", yontem "OTA".
-  const kaporaAlinir = channelTakesDeposit(booking.channel);
-  const otaKanali = !isDirectBookingChannel(booking.channel, appData.bookingChannels);
-  const kindOptions = (kaporaAlinir ? '<option value="DEPOSIT">Kapora</option>' : '')
-    + `<option value="INTERIM">Ara ödeme</option><option value="BALANCE"${kaporaAlinir ? '' : ' selected'}>Kalan</option>`;
-  const methodOptions = [['', 'Yöntem —'], ['CASH', 'Nakit'], ['BANK_TRANSFER', 'Havale/EFT'], ['CARD', 'Kart'], ['OTA', 'OTA'], ['OTHER', 'Diğer']]
-    .map(([v, l]) => `<option value="${v}"${otaKanali && !kaporaAlinir && v === 'OTA' ? ' selected' : ''}>${l}</option>`).join('');
-  const kaporaNotu = kaporaAlinir ? '' : `<p class="sub-text">Bu kanalda kapora alınmıyor; ödemeyi platform aktarır. <button type="button" class="lex-link-inline" data-onclick="goTo('settings:channels')">Ayarlar → Kanallar</button>’dan değiştirebilirsiniz.</p>`;
-  const iptal = String(booking.status || '').toUpperCase() === 'CANCELLED';
-  const paymentForm = canWriteSalesRole(activeTenant?.role) && !iptal ? `<div class="booking-payment-form"><label class="booking-payment-field">Tutar (₺)<input id="bookingPaymentAmount" class="form-control" type="number" min="0.01" step="0.01" inputmode="decimal"></label><label class="booking-payment-field">Ödeme tarihi<input id="bookingPaymentDate" class="form-control" type="date" value="${escapeHtml(getTodayStr())}"></label><label class="booking-payment-field">Tür<select id="bookingPaymentKind" class="form-control">${kindOptions}</select></label><label class="booking-payment-field">Yöntem<select id="bookingPaymentMethod" class="form-control">${methodOptions}</select></label><label class="booking-payment-field booking-payment-note">Not (isteğe bağlı)<input id="bookingPaymentNote" class="form-control" maxlength="1000"></label><button class="btn btn-primary" data-onclick="saveBookingPayment(decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Ödeme ekle</button></div>${kaporaNotu}` : '';
-  // Iptal edilen rezervasyon tahsilat beklemez (L-274): bakiye gorunumu
-  // iptali bilmiyor, "Kalan 15.000" diyordu. Alinan para iade ya da mahsup
-  // edilmelidir; odeme kaydi silinmez (nakit hareketidir).
-  const alinan = Number(balance?.paid_total) || 0;
-  const ozetHtml = iptal
-    ? `<div class="booking-payment-summary"><div><span>Beklenen net gelir</span><strong>— (iptal)</strong></div><div><span>Toplam tahsilat</span><strong>${money(balance?.paid_total)}</strong></div></div>`
-      + (alinan > 0 ? `<p class="sub-text" style="color:#FFB340;">Rezervasyon iptal edildi; alınan ${money(alinan)} misafire iade edilmeli ya da başka bir rezervasyona mahsup edilmelidir.</p>` : '')
-    : `<div class="booking-payment-summary"><div><span>Beklenen net gelir</span><strong>${money(balance?.amount_due)}</strong></div><div><span>Toplam tahsilat</span><strong>${money(balance?.paid_total)}</strong></div><div><span>Kalan</span><strong>${money(balance?.remaining)}</strong></div></div>`
-      + '<p class="sub-text">Beklenen net gelir OTA komisyonu düşülmüş tutardır; tahsilat yalnız girilen ödemelerdir.</p>';
-  const paymentHtml = `<section class="booking-payments"><h3>Ödeme takibi</h3>${ozetHtml}${paymentRows}${paymentForm}<p class="sub-text">Ödeme nakit hareketidir; rezervasyon cirosunu değiştirmez.</p></section>`;
   // Konaklamanin tamami (donem payi degil): liste satiriyla ayni hesap.
   const e = computeReservationRowEconomics(booking, cleaning, '0000-01-01', '9999-12-31');
   const tl = value => `${Number(value || 0).toLocaleString('tr-TR', { maximumFractionDigits: 2 })} ₺`;
   const temizlikMaliyeti = !cleaning ? 'Girilmedi' : !e.cleaning ? 'Gerek kalmadı (gider yok)' : e.cleaning.amount === null ? 'Bilinmiyor' : `${tl(e.cleaning.amount)} (${e.cleaning.done ? 'yapıldı' : 'planlı'})`;
   const detailHtml = (label, value) => `<div class="booking-detail-row"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value == null || value === '' ? '—' : String(value))}</strong></div>`;
-  const bodyHtml = `<div class="booking-detail-grid">
+  // Ozet ustte (tahsilat + fatura), sonra rezervasyon bilgisi, finansal dokum kapali, sonra temizlik.
+  const bodyHtml = `${bookingCollectionSectionHtml(booking)}<div class="booking-detail-grid">
     ${detailHtml('Mülk', villaName)}
     ${detailHtml('Misafir', booking.guest || 'Belirtilmedi')}
     ${detailHtml('Kanal', getChannelDisplayName(booking.channel))}
     ${detailHtml('Konaklama', `${formatTrDate(booking.checkIn)} – ${formatTrDate(booking.checkOut)} · ${booking.nights || calculateNightsBetween(booking.checkIn, booking.checkOut)} gece`)}
+    ${detailHtml('Kişi sayısı', normalizePositiveInteger(booking.pax) === null ? 'Belirtilmedi' : `${booking.pax} kişi`)}
+    ${detailHtml('Kaynak talep', lead ? (lead.guest || lead.guestName || lead.channel || 'Bağlı talep') : 'Bağlı talep yok')}
+  </div>
+  <details class="booking-detail-finance"><summary>Finansal detaylar</summary><div class="booking-detail-grid">
     ${detailHtml('Brüt tutar', tl(booking.gross))}
     ${detailHtml('İndirim', e.discount > 0 ? '− ' + tl(e.discount) : tl(0))}
     ${e.tax > 0 ? detailHtml('Vergi', '− ' + tl(e.tax)) : ''}
@@ -8732,14 +8932,21 @@ function openBookingDetailsPanel(bookingId) {
     ${detailHtml('Ciro (net oda geliri, komisyon sonrası)', e.cancelled ? '—' : tl(e.netRoomRevenue))}
     ${detailHtml('Komisyon (OTA + ödeme)', e.commission > 0 ? '− ' + tl(e.commission) : tl(0))}
     ${detailHtml('Temizlik maliyeti (personele, gider)', temizlikMaliyeti)}
-    ${detailHtml('Kalan (tahmini)', e.cancelled ? '—' : tl(e.remaining))}
-    ${detailHtml('Kaynak talep', lead ? (lead.guest || lead.guestName || lead.channel || 'Bağlı talep') : 'Bağlı talep yok')}
-  </div>${bookingCleaningSectionHtml(booking, cleaning, cleaningStatus)}${paymentHtml}`;
+    ${detailHtml('Giderler sonrası kalan (tahmini)', e.cancelled ? '—' : tl(e.remaining))}
+  </div></details>${bookingCleaningSectionHtml(booking, cleaning, cleaningStatus)}`;
   const canDeleteBooking = canManageTenantRole(activeTenant?.role);
   const footerHtml = `${canDeleteBooking ? `<button type="button" class="btn btn-danger" data-onclick="deleteBookingUI(decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Sil</button>` : ''}
-    <button type="button" class="btn btn-primary" data-onclick="editBooking(decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Düzenle</button>`;
+    <button type="button" class="btn btn-primary" data-onclick="editBookingFromPanel(decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Düzenle</button>`;
   SidePanel.open({ title: booking.guest || 'Rezervasyon detayı', subtitle: `${formatTrDate(booking.checkIn)} – ${formatTrDate(booking.checkOut)}`, bodyHtml, footerHtml, ariaLabel: 'Rezervasyon detayı' });
   return true;
+}
+
+// Panelden duzenleme formuna gecis (15.12.2026 hatasi): form panelin ARKASINDA
+// aciliyordu (panel z-index 900, pencere 200) ve panel kapaninca arkada acik
+// "Rezervasyonu Guncelle" kaliyordu. Once panel kapanir, sonra form acilir.
+function editBookingFromPanel(bookingId) {
+  if (typeof SidePanel !== 'undefined' && SidePanel.isOpen && SidePanel.isOpen()) SidePanel.close();
+  return openBookingModal(bookingId);
 }
 
 // Kanal suzgeci: secili tarih araliginda gecen kanallardan kurulur (sabit liste yok).
@@ -8763,6 +8970,7 @@ function getFilteredReservationListRows() {
   const villaFilter = document.getElementById('rezVillaFilter')?.value || 'ALL';
   const statusFilter = document.getElementById('rezStatusFilter')?.value || 'ALL';
   const channelFilter = document.getElementById('rezChannelFilter')?.value || 'ALL';
+  const invoiceFilter = document.getElementById('rezInvoiceFilter')?.value || 'ALL';
   const todayStr = getTodayStr();
   const visibleRows = buildReservationListView({
     bookings: appData.bookings || [], cleaningTasks: appData.cleaningTasks || [], today: todayStr,
@@ -8777,6 +8985,9 @@ function getFilteredReservationListRows() {
 
     // Kanal (sadelik 4. tur)
     if (channelFilter !== 'ALL' && String(b.channel || '') !== channelFilter) return false;
+
+    // Fatura durumu (phase131): 'Kesilmedi' yalniz acikca isaretlenenleri getirir.
+    if (invoiceFilter !== 'ALL' && bookingInvoiceOf(b).status !== invoiceFilter) return false;
 
     // Search
     if (search && !reservationSearchMatches(b, search)) return false;
@@ -8822,13 +9033,16 @@ function renderManageBookingsTable() {
       + kpi('Rezervasyon', `<strong>${rezSayisi}</strong>`, ek)
       + kpi('Satılan gece', escapeHtml(`${listSummary.soldNights} gece`))
       + kpi('Ciro', escapeHtml(tl(listSummary.netRoomRevenue)), `Brüt ${tl(listSummary.gross)} · komisyon ve indirim sonrası`, 'revenue')
-      + kpi('Kalan (tahmini)', escapeHtml(tl(listSummary.remaining)), `Kesintiler −${tl(listSummary.deductions)}`, 'income')
-      + kpi('Tahsilat', escapeHtml(collectionTotal == null ? '—' : tl(collectionTotal)), 'Tarih aralığındaki tüm ödemeler', collectionTotal == null ? 'neutral' : 'income')
+      + kpi('Giderler sonrası kalan (tahmini)', escapeHtml(tl(listSummary.remaining)), `Kesintiler −${tl(listSummary.deductions)}`, 'income')
+      + kpi('Dönemde alınan tahsilat', escapeHtml(collectionTotal == null ? '—' : tl(collectionTotal)), 'Tarih aralığındaki tüm ödemeler', collectionTotal == null ? 'neutral' : 'income')
+      // Acik bakiye rezervasyon basina toplanir (bookingCollectionSummary); donem cirosundan
+      // donemde alinan odeme cikarilarak HESAPLANMAZ (onceki ay alinan kapora dusmezdi).
+      + kpi('Kalan tahsilat', escapeHtml(tl(filteredRows.reduce((t, row) => t + (bookingCollectionSummary(row.booking)?.remaining || 0), 0))), 'Listelenen rezervasyonların açık bakiyesi', 'expense')
       + '</dl>';
   }
 
   if (filteredRows.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding: 30px; color: var(--color-slate-400);">Seçili dönemde rezervasyon bulunamadı.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="11" style="text-align:center; padding: 30px; color: var(--color-slate-400);">Seçili dönemde rezervasyon bulunamadı.</td></tr>';
     renderTablePagination('bookingsPagination', 'bookings', paginateRows([], 1), 'renderManageBookingsTable');
     return;
   }
@@ -8839,6 +9053,8 @@ function renderManageBookingsTable() {
   pageInfo.rows.forEach(({ booking: b, markers, cleaningTask }) => {
     const vName = appData.villas[b.villa]?.name || b.villa;
     const e = computeReservationRowEconomics(b, cleaningTask, reservationListRange.start, reservationListRange.end);
+    // Tahsilat rezervasyonun TAMAMINA bakar (donem payi degil), detay paneliyle ayni hesap.
+    const tahsilat = bookingCollectionSummary(b);
     const payNotu = !e.cancelled && e.totalNights > 0 && e.nights < e.totalNights
       ? `<div class="reservation-sub">Toplam ${para(e.fullGross)} · ${e.nights}/${e.totalNights} gece bu dönemde</div>` : '';
     const kesintiler = e.cancelled ? [] : [
@@ -8873,7 +9089,9 @@ function renderManageBookingsTable() {
       <td data-label="Brüt">${e.cancelled ? `<span class="reservation-sub">${para(e.fullGross)} · iptal, hesaba girmez</span>` : `<strong>${para(e.gross)}</strong>${payNotu}`}</td>
       <td data-label="Ciro">${e.cancelled ? '—' : `<strong class="fox-text-revenue">${para(e.netRoomRevenue)}</strong>${e.cleaningRevenue > 0 ? `<div class="reservation-sub">+ temizlik geliri ${para(e.cleaningRevenue)}</div>` : ''}`}</td>
       <td data-label="Kesintiler">${kesintiHtml}</td>
-      <td data-label="Kalan">${e.cancelled ? '—' : `<strong class="${e.remaining < 0 ? 'text-negative' : 'text-positive'}">${para(e.remaining)}</strong>`}</td>
+      <td data-label="Giderler sonrası kalan">${e.cancelled ? '—' : `<strong class="${e.remaining < 0 ? 'text-negative' : 'text-positive'}">${para(e.remaining)}</strong>`}</td>
+      <td data-label="Tahsil edilen" class="reservation-collected"><strong>${para(tahsilat.paid)}</strong></td>
+      <td data-label="Kalan tahsilat" class="reservation-outstanding">${tahsilat.cancelled ? '—' : `<strong class="${tahsilat.remaining > 0 ? 'fox-text-expense' : 'text-positive'}">${para(tahsilat.remaining)}</strong>`}</td>
       <td data-label="Durum">${statusBadge}</td>
     `;
     tbody.appendChild(tr);
@@ -8938,6 +9156,15 @@ function saveQuickBooking(event) {
   document.getElementById('resPax').value = values.pax;
   const resDeposit = document.getElementById('resDeposit');
   if (resDeposit) resDeposit.value = values.deposit;
+  // Hizli formdaki kapora tam formda "Odeme aldim" olarak tasinir.
+  const odemeAldim = document.getElementById('resPaymentReceived');
+  if (odemeAldim && Number(values.deposit) > 0) {
+    odemeAldim.checked = true;
+    const alanlar = document.getElementById('resPaymentFields');
+    if (alanlar) alanlar.hidden = false;
+    const tarih = document.getElementById('resDepositDate');
+    if (tarih && !tarih.value) tarih.value = getTodayStr();
+  }
   document.getElementById('resChannel').value = values.channel;
   setResDateRange(checkIn, checkOut);
   handleBookingChannelChange();
@@ -8978,7 +9205,19 @@ function openBookingModal(editId = null) {
   // ayrintidaki Odeme takibinden yonetilir (L-184).
   const depositGroup = document.getElementById('resDepositGroup');
   if (depositGroup) depositGroup.style.display = editId ? 'none' : '';
-  ['resDeposit', 'resDepositMethod'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+  ['resDeposit', 'resDepositMethod', 'resDepositNote'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+  // "Odeme aldim" kapali gelir; her acilista yeni tekrar-deneme anahtari (phase131).
+  const odemeAldim = document.getElementById('resPaymentReceived');
+  if (odemeAldim) odemeAldim.checked = false;
+  const odemeAlanlari = document.getElementById('resPaymentFields');
+  if (odemeAlanlari) odemeAlanlari.hidden = true;
+  const odemeTarihi = document.getElementById('resDepositDate');
+  if (odemeTarihi) odemeTarihi.value = getTodayStr();
+  bookingFormPaymentId = editId ? null : newClientUuid();
+  const notesReset = document.getElementById('resNotes');
+  if (notesReset) notesReset.value = '';
+  const invReset = document.getElementById('resInvoiceStatus');
+  if (invReset) invReset.value = 'UNSPECIFIED';
 
   if (editId) {
     const b = (appData.bookings || []).find(item => item.id === editId || item.code === editId || item.dbId === editId);
@@ -9025,6 +9264,10 @@ function openBookingModal(editId = null) {
     if (stEl) stEl.value = normalizeBookingStatus(b.status) || '';
     const pxEl = document.getElementById('resPax');
     if (pxEl) pxEl.value = normalizePositiveInteger(b.pax) ?? '';
+    const notesEl = document.getElementById('resNotes');
+    if (notesEl) notesEl.value = b.notes || '';
+    const invEl = document.getElementById('resInvoiceStatus');
+    if (invEl) invEl.value = bookingInvoiceOf(b).status;
     if (deleteBtn) deleteBtn.style.display = 'inline-block';
   } else {
     if (title) title.innerText = '➕ Yeni Rezervasyon Girişi';
@@ -9197,14 +9440,69 @@ function getBookingCollectionDueDate(booking) {
   return new Date(Date.UTC(y, m, Math.min(kural.day, sonGun))).toISOString().slice(0, 10);
 }
 
-/** Yeni rezervasyonda kapora alani kanala gore gorunur; gizlenince deger silinir. */
+/**
+ * "Odeme aldim" yalniz yeni kayitta gorunur, kanaldan bagimsiz (15.12.2026): OTA'dan
+ * aktarilan odeme de tahsilattir. Kanal kapora almiyorsa varsayilan yontem OTA.
+ */
 function syncBookingDepositVisibility() {
   const grup = document.getElementById('resDepositGroup');
   if (!grup) return;
   const yeniKayit = !document.getElementById('resEditId')?.value;
-  const goster = yeniKayit && channelTakesDeposit(document.getElementById('resChannel')?.value || '');
-  grup.style.display = goster ? '' : 'none';
-  if (!goster) ['resDeposit', 'resDepositMethod'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+  grup.style.display = yeniKayit ? '' : 'none';
+  if (!yeniKayit) return;
+  const kanal = document.getElementById('resChannel')?.value || '';
+  const yontem = document.getElementById('resDepositMethod');
+  if (yontem && !yontem.value && !channelTakesDeposit(kanal) && !isDirectBookingChannel(kanal, appData.bookingChannels)) yontem.value = 'OTA';
+  updateBookingDepositDueNote();
+}
+
+let bookingFormPaymentId = null;
+
+/** Formdaki tahsil edilecek toplam: brut − indirim − OTA komisyonu (bookingCollectionSummary ile ayni). */
+function bookingFormAmountDue() {
+  let e;
+  try { e = readBookingFormEconomics(); } catch (_) { return null; }
+  if (!e) return null;
+  const indirim = Number(e.financeInput ? e.financeInput.discount : e.discount) || 0;
+  const due = roundMoney((Number(e.gross) || 0) - indirim - (Number(e.otaComm) || 0));
+  return due > 0 ? due : null;
+}
+
+function updateBookingDepositDueNote() {
+  const not = document.getElementById('resDepositDueNote');
+  if (!not) return;
+  const due = bookingFormAmountDue();
+  not.textContent = due === null ? 'Tutarı girince tahsil edilecek toplam burada görünür.'
+    : `Tahsil edilecek toplam ${due.toLocaleString('tr-TR', { maximumFractionDigits: 2 })} ₺ (OTA komisyonu düşülmüş).`;
+}
+
+function toggleBookingPaymentReceived() {
+  const acik = document.getElementById('resPaymentReceived')?.checked === true;
+  const alanlar = document.getElementById('resPaymentFields');
+  if (alanlar) alanlar.hidden = !acik;
+  if (acik) {
+    const tarih = document.getElementById('resDepositDate');
+    if (tarih && !tarih.value) tarih.value = getTodayStr();
+    if (!bookingFormPaymentId) bookingFormPaymentId = newClientUuid();
+    updateBookingDepositDueNote();
+    document.getElementById('resDeposit')?.focus();
+  } else {
+    ['resDeposit', 'resDepositNote'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+  }
+  return acik;
+}
+
+/** "Tamami odendi": tahsil edilecek toplami tek dokunusla yazar. */
+function fillBookingDepositFull() {
+  const due = bookingFormAmountDue();
+  if (due === null) {
+    showBookingFieldErrors([{ field: typeof bookingEntryMode !== 'undefined' && bookingEntryMode === 'NET' ? 'resNetAmount' : 'resGross', message: 'Önce rezervasyon tutarını yazın.' }]);
+    return false;
+  }
+  const alan = document.getElementById('resDeposit');
+  if (alan) alan.value = String(due);
+  updateBookingDepositDueNote();
+  return true;
 }
 
 function syncQuickBookingDepositVisibility() {
@@ -9326,6 +9624,7 @@ function syncRateFromCommission() {
 
 function calculateLivePreview() {
   renderBookingPriceCalendarHint();
+  if (typeof updateBookingDepositDueNote === 'function' && document.getElementById('resPaymentReceived')?.checked) setTimeout(updateBookingDepositDueNote, 0);
   if (typeof renderBookingFinancePreview === 'function' && document.getElementById('resTaxEnabled')) return renderBookingFinancePreview();
   const e = readBookingFormEconomics();
   const money = v => `₺${Math.round(v).toLocaleString('tr-TR')}`;
@@ -9557,15 +9856,40 @@ function readBookingDepositInput(id) {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
-async function recordBookingDeposit(bookingId, amount, method, note) {
+async function recordBookingDeposit(bookingId, amountOrPayment, method, note) {
+  // Iki bicim: (id, tutar, yontem, not) eski kapora yolu; (id, odeme) formun ilk tahsilati.
+  const p = amountOrPayment && typeof amountOrPayment === 'object'
+    ? amountOrPayment
+    : { amount: amountOrPayment, paid_on: getTodayStr(), kind: 'DEPOSIT', method: method || null, note: note || null };
+  const amount = Number(p.amount);
   if (!(amount > 0) || !bookingId) return '';
-  const { error } = await supabaseClient.from('booking_payments').insert({
-    tenant_id: getActiveTenantId(), booking_id: bookingId, paid_on: getTodayStr(),
-    amount, kind: 'DEPOSIT', method: method || null, note: note || null
-  });
-  if (error) return `\n⚠️ Kapora kaydedilemedi (${getFriendlyAuthErrorMessage(error)}). Rezervasyon ayrıntısındaki Ödeme takibinden elle ekleyin.`;
+  const row = {
+    tenant_id: getActiveTenantId(), booking_id: bookingId, paid_on: p.paid_on || getTodayStr(),
+    amount, kind: p.kind || 'DEPOSIT', method: p.method || null, note: p.note || null
+  };
+  if (p.id) row.id = p.id; // tekrar deneme anahtari: ikinci yazma 23505 ile "zaten var" olur
+  const { error } = await supabaseClient.from('booking_payments').insert(row);
+  if (error && !(p.id && error.code === '23505')) return `\n⚠️ Tahsilat kaydedilemedi (${getFriendlyAuthErrorMessage(error)}). Rezervasyon ayrıntısındaki Tahsilat ekle'den elle ekleyin.`;
   try { if (typeof refreshBookingPaymentData === 'function') await refreshBookingPaymentData(bookingId); } catch (_) { /* ekran yenilemesi ikincil */ }
-  return `\n💰 Kapora ₺${amount.toLocaleString('tr-TR')} ödeme takibine işlendi.`;
+  // Eski kapora yolu (WhatsApp) sonucu kullaniciya yazar; formun ilk tahsilati sessizdir.
+  return typeof amountOrPayment === 'object' ? '' : `\n💰 Kapora ₺${amount.toLocaleString('tr-TR')} ödeme takibine işlendi.`;
+}
+
+/** Formdaki fatura durumu: yeni kayitta "Belirtilmedi" disindaysa, duzenlemede degistiyse yazilir. */
+async function saveBookingInvoiceFromForm(savedBooking, status, editId) {
+  if (!savedBooking || !BOOKING_INVOICE_LABELS[status]) return '';
+  const once = bookingInvoiceOf(savedBooking).status;
+  if (status === once || (!editId && status === 'UNSPECIFIED')) return '';
+  if (appData.bookingInvoiceSchemaReady === false) return '\n⚠️ Fatura durumu kaydedilemedi: veritabanı güncellemesi (phase131) henüz uygulanmadı.';
+  const tablo = supabaseClient.from('booking_invoice_status');
+  const { error } = status === 'UNSPECIFIED'
+    ? await tablo.delete().eq('tenant_id', getActiveTenantId()).eq('booking_id', savedBooking.id)
+    : await tablo.upsert({ booking_id: savedBooking.id, tenant_id: getActiveTenantId(), status, invoice_date: null, invoice_number: null }, { onConflict: 'booking_id' });
+  if (error) return `\n⚠️ Fatura durumu kaydedilemedi (${isMissingSchemaError(error) ? 'phase131 uygulanmadı' : getFriendlyAuthErrorMessage(error)}).`;
+  // Formda yalniz durum secilir; fatura tarihi ve numarasi detay panelinden girilir.
+  appData.bookingInvoiceStatus = (appData.bookingInvoiceStatus || []).filter(r => String(r.booking_id) !== String(savedBooking.id))
+    .concat(status === 'UNSPECIFIED' ? [] : [{ booking_id: savedBooking.id, status, invoice_date: null, invoice_number: null }]);
+  return '';
 }
 
 async function saveBooking(e) {
@@ -9591,11 +9915,14 @@ async function saveBooking(e) {
     const checkOut = document.getElementById('resCheckOut').value;
     const channel = document.getElementById('resChannel').value;
     const status = document.getElementById('resStatus').value;
-    const pax = normalizePositiveInteger(document.getElementById('resPax').value);
-
-    if (pax === null) {
-      throw bookingFieldError('resPax', 'Kişi sayısı pozitif bir tam sayı olmalıdır.');
+    // Kisi sayisi bilinmiyorsa bos kalir (null); sistem 1 ya da kapasite yazmaz (3.6).
+    const paxHam = String(document.getElementById('resPax').value ?? '').trim();
+    const pax = paxHam === '' ? null : normalizePositiveInteger(paxHam);
+    if (paxHam !== '' && pax === null) {
+      throw bookingFieldError('resPax', 'Kişi sayısı pozitif bir tam sayı olmalıdır ya da boş bırakılmalıdır.');
     }
+    const notes = (document.getElementById('resNotes')?.value || '').trim();
+    const invoiceStatus = document.getElementById('resInvoiceStatus')?.value || 'UNSPECIFIED';
 
     // Tarihler artik gizli input; tarayici "required" dogrulamasi gizli
     // alanlara uygulanmaz, bu yuzden burada acikca kontrol edilir.
@@ -9627,10 +9954,26 @@ async function saveBooking(e) {
       throw bookingFieldError('resCleanFee', 'Temizlik ücreti brüt tutardan büyük olamaz; brüt tutara dâhildir.');
     }
 
-    const deposit = editId ? 0 : readBookingDepositInput('resDeposit');
-    if (deposit === null) throw bookingFieldError('resDeposit', 'Kapora tutarı geçerli bir sayı olmalıdır.');
-    if (deposit > gross) throw bookingFieldError('resDeposit', 'Alınan kapora brüt tutardan büyük olamaz.');
-    const depositMethod = document.getElementById('resDepositMethod')?.value || null;
+    // Ilk tahsilat ("Odeme aldim"): yalniz yeni kayitta ve secildiyse. Rezervasyonla ayni
+    // islemde yazilir (phase131); tahsil edilecek toplami asamaz.
+    const odemeAlindi = !editId && document.getElementById('resPaymentReceived')?.checked === true;
+    let initialPayment = null;
+    if (odemeAlindi) {
+      const tutar = readBookingDepositInput('resDeposit');
+      if (tutar === null || !(tutar > 0)) throw bookingFieldError('resDeposit', 'Tahsil edilen tutarı yazın ya da "Ödeme aldım" seçimini kaldırın.');
+      const due = roundMoney(gross - (Number(economics.financeInput ? economics.financeInput.discount : economics.discount) || 0) - otaComm);
+      if (roundMoney(tutar) > due) throw bookingFieldError('resDeposit', `Tahsil edilen tutar, tahsil edilecek toplamdan (${due.toLocaleString('tr-TR')} ₺) büyük olamaz.`);
+      const paidOn = document.getElementById('resDepositDate')?.value || '';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) throw bookingFieldError('resDepositDate', 'Ödeme tarihini seçin.');
+      if (!bookingFormPaymentId) bookingFormPaymentId = newClientUuid();
+      const tamami = roundMoney(tutar) >= due;
+      initialPayment = {
+        id: bookingFormPaymentId, amount: roundMoney(tutar), paid_on: paidOn,
+        kind: tamami ? 'BALANCE' : (channelTakesDeposit(channel) ? 'DEPOSIT' : 'INTERIM'),
+        method: document.getElementById('resDepositMethod')?.value || null,
+        note: (document.getElementById('resDepositNote')?.value || '').trim() || null
+      };
+    }
 
     const net = economics.netRoomRevenue;
 
@@ -9657,7 +10000,9 @@ async function saveBooking(e) {
       discount: economics.financeInput ? Number(economics.financeInput.discount) : undefined,
       financeInput: economics.financeInput,
       pax,
-      status
+      notes,
+      status,
+      initialPayment
     };
 
     const savedBooking = editId
@@ -9669,7 +10014,10 @@ async function saveBooking(e) {
     // rezervasyon geri alinmaz, kullaniciya acikca soylenir.
     let ekUyari = await syncBookingCleaningTaskToCloud(savedBooking, cleanCost);
     if (!savedBooking.financialDetails) ekUyari += await saveBookingPaymentCommission(savedBooking, paymentCommission);
-    if (deposit > 0) ekUyari += await recordBookingDeposit(savedBooking.id, deposit, depositMethod, null);
+    // phase131 yokken tahsilat ayni kimlikle ikinci adimda yazilir (tekrar denemede cift kayit olmaz).
+    if (initialPayment && !savedBooking.initialPaymentRecorded) ekUyari += await recordBookingDeposit(savedBooking.id, initialPayment);
+    else if (initialPayment) { try { await refreshBookingPaymentData(savedBooking.id); } catch (_) { /* ekran yenilemesi ikincil */ } }
+    ekUyari += await saveBookingInvoiceFromForm(savedBooking, invoiceStatus, editId);
     if (typeof renderAll === 'function') renderAll();
 
     // Iptalde alinmis para iade ya da mahsup edilmelidir (L-274).
@@ -9777,7 +10125,8 @@ function collectBookingRequiredErrors() {
   if (!val('resCheckIn') || !val('resCheckOut')) hatalar.push({ field: 'resCheckIn', message: 'Giriş ve çıkış tarihlerini seçin.' });
   const tutarAlani = typeof bookingEntryMode !== 'undefined' && bookingEntryMode === 'NET' ? 'resNetAmount' : 'resGross';
   if (val(tutarAlani) === '') hatalar.push({ field: tutarAlani, message: 'Rezervasyon tutarını yazın (ücretsizse 0).' });
-  if (normalizePositiveInteger(val('resPax')) === null) hatalar.push({ field: 'resPax', message: 'Kişi sayısını tam sayı olarak yazın (en az 1).' });
+  // Kisi sayisi istege bagli (15.12.2026); yazildiysa gecerli olmali.
+  if (val('resPax') !== '' && normalizePositiveInteger(val('resPax')) === null) hatalar.push({ field: 'resPax', message: 'Kişi sayısını tam sayı olarak yazın (en az 1) ya da boş bırakın.' });
   return hatalar;
 }
 
@@ -12398,10 +12747,11 @@ async function convertLeadAction(leadId) {
 
   let pax = normalizePositiveInteger(l.pax);
   if (pax === null) {
-    const enteredPax = (await uiAskText({ label: `"${l.guest}" için kişi sayısını giriniz:`, value: '' }));
+    // Kisi sayisi istege bagli (15.12.2026): bos birakilirsa bilinmiyor olarak kaydedilir.
+    const enteredPax = (await uiAskText({ label: `"${l.guest}" için kişi sayısı (bilinmiyorsa boş bırakın):`, value: '' }));
     if (enteredPax === null) return false;
-    pax = normalizePositiveInteger(enteredPax);
-    if (pax === null) {
+    pax = String(enteredPax).trim() === '' ? null : normalizePositiveInteger(enteredPax);
+    if (pax === null && String(enteredPax).trim() !== '') {
       uiNotify('Kişi sayısı pozitif bir tam sayı olmalıdır.');
       return false;
     }
@@ -14294,7 +14644,11 @@ function renderTapeChart() {
         // acik/koyu. Kanal giris gununde soldaki ince seritle ve ustune gelince yaziyla gorunur.
         // data-lx-literal-color: kullanicinin rengi temaya cevrilmez.
         const evRengi = getPropertyColor(vKey);
-        tableHtml += `<td class="tape-cell ${isToday ? 'today-cell' : ''}" title="${escapeHtml(booking.guest)} (${escapeHtml(getChannelDisplayName(booking.channel))}) | ${formatTrDate(booking.checkIn)} – ${formatTrDate(booking.checkOut)} | Toplam: ${Number(booking.gross || 0).toLocaleString('tr-TR')} TL (Tıklayarak düzenleyin)" data-onclick="editBooking(decodeURIComponent('${encodeActionArg(booking.id)}'))" style="cursor: pointer;">
+        // Dolu kutu detay panelini acar (15.12.2026): eskiden dogrudan "Rezervasyonu Guncelle"
+        // formunu aciyordu. Bilgi karti uzerine gelince/odaklaninca (tapeBookingTip); klavyede
+        // rezervasyonun takvimdeki ilk gunu odaklanir, Enter/Bosluk paneli acar.
+        const ilkGorunen = isCheckInDay || dateStr === calendarDates[0];
+        tableHtml += `<td class="tape-cell ${isToday ? 'today-cell' : ''}" data-tape-booking="${escapeHtml(String(booking.id))}"${ilkGorunen ? ` tabindex="0" role="button" aria-label="${escapeHtml(tapeBookingLabel(booking))}"` : ' aria-hidden="true"'} data-onclick="openBookingDetailsPanel(decodeURIComponent('${encodeActionArg(booking.id)}'))" style="cursor: pointer;">
           <div class="tape-booked ${chClass}${isCheckInDay ? ' tape-start' : ''}" data-lx-literal-color style="background:${escapeHtml(evRengi)}; color:${readableTextOn(evRengi)};">
             ${escapeHtml(String(booking.guest || '').split(' ')[0])}
           </div>
@@ -14325,6 +14679,85 @@ function renderTapeChart() {
   }
   container.innerHTML = tableHtml;
   container.classList.toggle('tape-week', tapeChartView !== 'MONTH');
+}
+
+// Takvim bilgi karti (15.12.2026): misafir, kanal, tarihler ve rezervasyonun TAMAMINA ait
+// uc tutar. Tutarlar detay paneli ve listeyle ayni hesaptan (bookingCollectionSummary);
+// brut tutar ve gider gosterilmez. Kart her gosterimde yeniden hesaplanir: tahsilat
+// eklenince sayfa yenilenmeden guncel kalir.
+function tapeBookingLines(booking) {
+  const c = bookingCollectionSummary(booking);
+  const tl = v => v == null ? '—' : `${Number(v).toLocaleString('tr-TR', { maximumFractionDigits: 2 })} ₺`;
+  return [
+    ['Net rezervasyon geliri', c.cancelled ? '— (iptal)' : tl(c.netRevenue)],
+    ['Tahsil edilen', tl(c.paid)],
+    ['Kalan tahsilat', c.cancelled ? '—' : tl(c.remaining)]
+  ];
+}
+function tapeBookingLabel(booking) {
+  const bas = `${booking.guest || 'Misafir'} · ${getChannelDisplayName(booking.channel)} · ${formatTrDate(booking.checkIn)} – ${formatTrDate(booking.checkOut)}`;
+  return `${bas} · ${tapeBookingLines(booking).map(([k, v]) => `${k} ${v}`).join(' · ')} · Detayları aç`;
+}
+function tapeBookingTipHtml(booking) {
+  return `<strong class="tape-tip-guest">${escapeHtml(booking.guest || 'Misafir')}</strong>`
+    + `<span class="tape-tip-meta">${escapeHtml(getChannelDisplayName(booking.channel))} · ${escapeHtml(formatTrDate(booking.checkIn))} – ${escapeHtml(formatTrDate(booking.checkOut))}</span>`
+    + `<dl class="tape-tip-lines">${tapeBookingLines(booking).map(([k, v]) => `<div><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd></div>`).join('')}</dl>`
+    + '<span class="tape-tip-hint">Detayları aç</span>';
+}
+function tapeBookingTipEl() {
+  let tip = document.getElementById('tapeBookingTip');
+  if (!tip) {
+    tip = document.createElement('div');
+    tip.id = 'tapeBookingTip';
+    tip.className = 'tape-booking-tip';
+    tip.setAttribute('role', 'tooltip');
+    tip.hidden = true;
+    document.body.appendChild(tip);
+  }
+  return tip;
+}
+function hideTapeBookingTip() {
+  const tip = typeof document !== 'undefined' ? document.getElementById('tapeBookingTip') : null;
+  if (tip) tip.hidden = true;
+}
+function showTapeBookingTip(cell) {
+  const booking = (appData.bookings || []).find(b => String(b.id) === String(cell.dataset.tapeBooking));
+  if (!booking) return hideTapeBookingTip();
+  const tip = tapeBookingTipEl();
+  tip.innerHTML = tapeBookingTipHtml(booking);
+  tip.hidden = false;
+  const r = cell.getBoundingClientRect();
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  const left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left + r.width / 2 - w / 2));
+  const top = r.top - h - 8 >= 8 ? r.top - h - 8 : r.bottom + 8;
+  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = `${Math.round(top)}px`;
+}
+if (typeof document !== 'undefined' && document.addEventListener) {
+  const tapeCellOf = t => (t && t.closest ? t.closest('[data-tape-booking]') : null);
+  // Bilgi karti yalniz fare olan cihazda uzerine gelince; dokunmada dogrudan panel acilir.
+  document.addEventListener('mouseover', ev => {
+    const cell = tapeCellOf(ev.target);
+    if (!cell) return;
+    if (typeof window !== 'undefined' && window.matchMedia && !window.matchMedia('(hover: hover)').matches) return;
+    showTapeBookingTip(cell);
+  });
+  document.addEventListener('mouseout', ev => {
+    const cell = tapeCellOf(ev.target);
+    if (cell && !cell.contains(ev.relatedTarget)) hideTapeBookingTip();
+  });
+  document.addEventListener('focusin', ev => { const cell = tapeCellOf(ev.target); if (cell) showTapeBookingTip(cell); else hideTapeBookingTip(); });
+  document.addEventListener('focusout', ev => { if (tapeCellOf(ev.target)) hideTapeBookingTip(); });
+  document.addEventListener('click', ev => { if (tapeCellOf(ev.target)) hideTapeBookingTip(); }, true);
+  document.addEventListener('scroll', hideTapeBookingTip, true);
+  document.addEventListener('keydown', ev => {
+    if (ev.key !== 'Enter' && ev.key !== ' ') return;
+    const cell = tapeCellOf(ev.target);
+    if (!cell || ev.target !== cell) return;
+    ev.preventDefault();
+    hideTapeBookingTip();
+    openBookingDetailsPanel(cell.dataset.tapeBooking);
+  });
 }
 
 // Gecmis ay toplu girisi (L-198, kullanici M28). Kurallar core/bulk_summary.js:
@@ -14829,8 +15262,9 @@ async function saveWaAsBooking() {
   const gross = Number(document.getElementById('waParsedAmount').value) || 0;
   const checkIn = document.getElementById('waParsedCheckIn').value;
   const checkOut = document.getElementById('waParsedCheckOut').value;
-  const paxText = document.getElementById('waParsedPax').value;
-  const pax = Number(paxText);
+  // Kisi sayisi istege bagli (15.12.2026): bilinmiyorsa bos kalir.
+  const paxText = String(document.getElementById('waParsedPax').value ?? '').trim();
+  const pax = paxText === '' ? null : Number(paxText);
   const phone = document.getElementById('waParsedPhone').value.trim();
 
   if (!guest) {
@@ -14843,8 +15277,8 @@ async function saveWaAsBooking() {
     return;
   }
 
-  if (!paxText || !Number.isFinite(pax) || pax <= 0) {
-    uiNotify('Lütfen rezervasyon için kişi sayısını giriniz!');
+  if (paxText !== '' && (!Number.isInteger(pax) || pax <= 0)) {
+    uiNotify('Kişi sayısı pozitif bir tam sayı olmalıdır ya da boş bırakılmalıdır.');
     return;
   }
 
@@ -16772,7 +17206,7 @@ async function loadTenantAppData(tenantIdOrUserId) {
         : Promise.resolve([]);
       // Independent datasets are loaded concurrently and every list is paged;
       // Supabase's per-response cap must never silently truncate a dashboard.
-      const [villas, bookings, expenses, cleanList, leads, leadSalesContext, closeList, targetList, maintenanceTickets, operationalTasks, guests, guestConsentEvents, bookingChannelCatalog, userNotifications, campaignRows, settingRows, pricingLadderRows, hkOverrideRows, paymentCommissionRows, operationalPeopleRows, cleaningExecutionRows, maintenanceAssignmentRows, taskTemplateRows, checklistTemplateRows, bookingPayments, bookingPaymentBalances, propertyContextRows, propertyOwnerRows, propertyOwnerLinkRows, messageTemplateRows, guestClassificationRows, salesMembers, propertyPricingRuleRows, competitorResearchRows, leadInterestRows, channelListingRows, incomeEntryRows, dailyPriceRows, closureRows] = await Promise.all([
+      const [villas, bookings, expenses, cleanList, leads, leadSalesContext, closeList, targetList, maintenanceTickets, operationalTasks, guests, guestConsentEvents, bookingChannelCatalog, userNotifications, campaignRows, settingRows, pricingLadderRows, hkOverrideRows, paymentCommissionRows, operationalPeopleRows, cleaningExecutionRows, maintenanceAssignmentRows, taskTemplateRows, checklistTemplateRows, bookingPayments, bookingPaymentBalances, propertyContextRows, propertyOwnerRows, propertyOwnerLinkRows, messageTemplateRows, guestClassificationRows, salesMembers, propertyPricingRuleRows, competitorResearchRows, leadInterestRows, channelListingRows, incomeEntryRows, dailyPriceRows, closureRows, invoiceStatusRows] = await Promise.all([
         loadProperties(tenantId),
         loadBookings(tenantId),
         mayReadLedger ? loadExpenses(tenantId) : Promise.resolve([]),
@@ -16823,7 +17257,9 @@ async function loadTenantAppData(tenantIdOrUserId) {
         // phase101 gunluk fiyat kaydi; goc yoksa null doner, takvim yalniz oneriyi gosterir.
         mayReadSales ? fetchTenantRowsTolerant(() => supabaseClient.from('property_daily_prices').select('*').eq('tenant_id', tenantId).order('price_date')) : Promise.resolve([]),
         // Satis/izleyici arizalari okuyamaz; fiyat takvimi kapali gunleri phase103 RPC'sinden alir (L-262).
-        loadPropertyClosures(tenantId, { mayReadLedger, mayReadSales })
+        loadPropertyClosures(tenantId, { mayReadLedger, mayReadSales }),
+        // phase131 fatura durumu; goc yoksa null doner, her kayit "Belirtilmedi" gorunur.
+        mayReadSales ? fetchTenantRowsTolerant(() => supabaseClient.from('booking_invoice_status').select('booking_id, status, invoice_date, invoice_number, updated_at').eq('tenant_id', tenantId).order('booking_id')) : Promise.resolve([])
       ]);
       const propIdMap = {};
       Object.values(villas || {}).forEach(p => {
@@ -16915,6 +17351,9 @@ async function loadTenantAppData(tenantIdOrUserId) {
         checklistTemplates: checklistTemplateRows || [],
         bookingPayments: bookingPayments || [],
         bookingPaymentBalances: bookingPaymentBalances || [],
+        bookingInvoiceStatus: invoiceStatusRows || [],
+        // null = phase131 uygulanmadi: fatura durumu okunur ama kaydedilemez.
+        bookingInvoiceSchemaReady: invoiceStatusRows !== null,
         userNotifications: userNotifications || [],
         marketingCampaigns: (campaignRows || []).map(r => mapMarketingCampaignFromDb(r, propIdMap)),
         propertyAnalysisContexts: propertyContextRows || [],

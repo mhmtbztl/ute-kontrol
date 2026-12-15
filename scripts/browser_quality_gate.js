@@ -100,8 +100,10 @@ async function assertBookingFinance(page, mobile) {
   });
   await page.fill('#resGuest','Finance browser');
   await page.fill('#resGross','12200');
-  await page.fill('#resPax','2');
+  // 15.12.2026: kisi sayisi 'Ek bilgiler'de, ucretler 'Finansal detaylar'da (ikisi kapali baslar).
   await page.locator('.booking-optional-details > summary').click();
+  await page.fill('#resPax','2');
+  await page.locator('.booking-finance-details > summary').click();
   await page.fill('#resCleanFee','1000');
   await page.fill('#resCleanCost','500');
   await page.fill('#resCommission','1500');
@@ -753,9 +755,9 @@ async function main() {
       const komisyon = await page.evaluate(() => ({
         value: document.getElementById('resCommission').value,
         valid: document.getElementById('resCommission').checkValidity(),
-        depositHidden: getComputedStyle(document.getElementById('resDepositGroup')).display === 'none'
+        paymentOptional: getComputedStyle(document.getElementById('resDepositGroup')).display !== 'none' && !document.getElementById('resPaymentReceived').checked && document.getElementById('resPaymentFields').hidden
       }));
-      assert(komisyon.value === '5812.5' && komisyon.valid && komisyon.depositHidden, 'Kesirli komisyon / OTA kaporasi: ' + JSON.stringify(komisyon));
+      assert(komisyon.value === '5812.5' && komisyon.valid && komisyon.paymentOptional, 'Kesirli komisyon / Odeme aldim kapali baslar: ' + JSON.stringify(komisyon));
       await page.check('#resTaxEnabled');
       await page.click('[data-onclick="openBookingTaxProfileCreator()"]');
       await page.fill('#resNewProfileName', 'Bodrum 2026');

@@ -260,6 +260,23 @@ Rezervasyonlar'da `amount_entry_mode` NULL kayıt "Tutar türü belirsiz" işare
 `booking_analytics_tests` K-2, `g9_canli_tests` K-05c–g. Ağı `ledger_contract_tests` (K-05),
 `usali_revenue_treatment_tests` 7–8, `executive_snapshot_tests`, `booking_finance_live_tests`.
 
+**Sade giriş, tahsilat, fatura durumu (kullanıcı 15.12.2026, phase131).** İlk ekran: villa · tarih · misafir · kanal · tutar
+(Net | Brüt aynen); telefon, e-posta, **kişi sayısı**, fatura durumu, not "Ek bilgiler"de, ücret/komisyon/vergi "Finansal
+detaylar"da (ikisi kapalı, açmadan kaydedilir). **Kişi sayısı isteğe bağlıdır:** boş = NULL, 1 ya da kapasite uydurulmaz,
+panel "Belirtilmedi" der; talepten dönüşüm de 2 uydurmaz. "Ödeme aldım" (kapalı başlar) rezervasyonla **aynı işlemde** ilk
+tahsilatı yazar: `save_booking_finance_with_payment`, ödeme kimliği istemcide üretilir, aynı kimlikle tekrar/eş zamanlı çağrı
+ikinci kayıt açmaz (danışma kilidi); fonksiyon yoksa (`PGRST202`) iki adıma, aynı kimlikle, düşülür. **Tek hesap**
+`bookingCollectionSummary`: tahsil edilecek = brüt − indirim − OTA komisyonu (K-05, `amount_due` ile aynı), tahsil edilen = tüm
+ödemeler, kalan = max(0, fark); rezervasyonun **tamamı** üzerinden (gece payı yok), temizlik/gider düşülmez, ödeme ciroyu
+değiştirmez. Panel, liste ("Tahsil edilen", "Kalan tahsilat", "Giderler sonrası kalan"; "Kalan tahsilat" kartı listelenen
+satırların açık bakiyesi, "Dönemde alınan tahsilat" ödeme tarihine göre) ve takvim bilgi kartı bunu okur. **Panel kuralı:**
+düzenleme formu yalnız paneldeki "Düzenle" ile açılır (`editBookingFromPanel` önce paneli kapatır: panel z 900, form z 200;
+eskiden form panelin arkasında kalıyordu); takvim kutusu ve liste satırı paneli açar. Fatura durumu `booking_invoice_status`
+(satır yok = Belirtilmedi; Kesilmedi/Kesildi + isteğe bağlı tarih/numara), tahsilattan bağımsız; liste filtresi
+`rezInvoiceFilter`. Göç yokken kod kırılmaz (fatura "phase131 uygulanmadı" der, boş kişi sayısı açık mesajla reddedilir).
+**phase131 test projesine uygulandı; üretimde kullanıcı onayı bekliyor.** Ağı `phase131_booking_collection_live_tests` 17/17,
+`npm run test:browser:collection` (1280 + 390 px, 72 kontrol).
+
 K-04 sözleşmesi (kullanıcı kararı 23–25 Eylül 2026; phase45) — **OTA satırları K-05 ile değişti**:
 ```
 Brüt Oda Geliri = brüt − misafirden alınan temizlik ücreti

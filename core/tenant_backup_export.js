@@ -27,7 +27,7 @@
   // yeni bir tenant_id tablosu eklenip buraya yazilmazsa test kirilir.
   const TENANT_TABLES = [
     'airbnb_listing_changes', 'airbnb_performance_records', 'ad_metric_periods', 'audit_logs',
-    'booking_payment_commissions', 'booking_payments', 'bookings', 'channel_media_placements',
+    'booking_invoice_status', 'booking_payment_commissions', 'booking_payments', 'bookings', 'channel_media_placements',
     'channel_performance_snapshots', 'cleaning_task_executions', 'cleaning_tasks',
     'competitor_price_research', 'executive_alerts', 'expenses', 'finance_import_batch_rows',
     'finance_import_batches', 'guest_consent_events', 'guest_erasure_log',
@@ -53,7 +53,7 @@
   // kullaniciya kapalidir (42501).
   // Birincil anahtari id olmayanlar (sayfalamada sira icin).
   const ORDER = {
-    booking_payment_commissions: ['booking_id'],
+    booking_invoice_status: ['booking_id'], booking_payment_commissions: ['booking_id'],
     guest_private_classifications: ['guest_id'], housekeeping_status_overrides: ['property_id'],
     lead_acquisition: ['lead_id'], lead_interest_daily: ['day', 'source_id', 'channel'],
     lead_interest_properties: ['lead_id', 'property_id'], lead_workflow: ['lead_id'],
