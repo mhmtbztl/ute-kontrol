@@ -38,7 +38,7 @@
   // fonksiyonu buraya ekleyin; html_injection_tests listede olmayan, tanimsiz
   // ya da artik kullanilmayan adi yakalar.
   const EYLEMLER = new Set([
-    'goTo', 'bookingCleaningAction', 'setPricingCalendarMode', 'printPricingListPdf', 'downloadPricingListExcel', 'closePropertyPage', 'createSettingsIncomeCategory', 'deleteCustomIncomeCategory', 'openSettingsTemplatePage', 'closeSettingsTemplatePage', 'openSettingsChecklistPage', 'archiveOpenSettingsChecklist', 'openCleaningPage', 'closeCleaningPage', 'renderCleaningChecklistPreview', 'setFinanceView', 'openExpenseForFinanceCategory', 'applyImportedData', 'askPricingChatGpt', 'assignCleaningTaskFromSelect', 'assignMaintenanceFromSelect', 'autoCalculateGoalAdr', 'autoCalculateGoalNights',
+    'goTo', 'bookingCleaningAction', 'toggleBookingPaymentForm', 'fillBookingPaymentRemaining', 'saveBookingInvoiceStatus', 'editBookingFromPanel', 'toggleBookingPaymentReceived', 'fillBookingDepositFull', 'setPricingCalendarMode', 'printPricingListPdf', 'downloadPricingListExcel', 'closePropertyPage', 'createSettingsIncomeCategory', 'deleteCustomIncomeCategory', 'openSettingsTemplatePage', 'closeSettingsTemplatePage', 'openSettingsChecklistPage', 'archiveOpenSettingsChecklist', 'openCleaningPage', 'closeCleaningPage', 'renderCleaningChecklistPreview', 'setFinanceView', 'openExpenseForFinanceCategory', 'applyImportedData', 'askPricingChatGpt', 'assignCleaningTaskFromSelect', 'assignMaintenanceFromSelect', 'autoCalculateGoalAdr', 'autoCalculateGoalNights',
     'autoCalculateGoalSubmetrics', 'calculateLivePreview', 'changeImportMode', 'cleanResetAll',
     'buildChatGptQuestionPrompt', 'clearResDateRange', 'closeAiActionConfirmModal', 'closeAllHeaderDropdowns',
     'closeBookingModal', 'closeChatGptQuestionModal', 'closeCleaningTaskModal', 'closeDeleteAccountModal', 'closeExpenseModal', 'closePageReportModal', 'closeQuickBookingModal',
@@ -53,7 +53,7 @@
     'deleteCleaningTask', 'deleteCleaningTaskFromModal', 'deleteExpenseUI',
     'toggleIncomeAddMenu', 'startIncomeEntry', 'openIncomeModal', 'closeIncomeModal', 'saveIncomeEntry', 'deleteIncomeEntry', 'updateIncomeTypeHint',
     'deleteLeadUI',
-    'downloadSampleTemplate', 'downloadCurrentReportCsv', 'downloadCurrentReportXlsx', 'editBooking', 'editExpense', 'editLead', 'editSettingsTemplate', 'archiveSettingsTemplate',
+    'downloadSampleTemplate', 'downloadCurrentReportCsv', 'downloadCurrentReportXlsx', 'editExpense', 'editLead', 'editSettingsTemplate', 'archiveSettingsTemplate',
     'editMaint', 'exportIncomeStatement', 'exportLedger', 'filterByVilla',
     'filterHelpGlossary',
     'handleBookingChannelChange', 'handleBookingDeleteFromModal', 'cancelBookingFromModal', 'handleBookingPropertyFinanceChange',

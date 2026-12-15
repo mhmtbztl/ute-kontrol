@@ -45,8 +45,9 @@ check(
 check(
   /class="booking-essential-grid"/.test(html)
     && /<details class="booking-optional-details">/.test(html)
-    && /<summary>İsteğe bağlı ayrıntılar<\/summary>/.test(html),
-  'Mobil hizli kayit alanlari basta, istege bagli ayrintilar acilir bolumde olmali'
+    && /<summary>Ek bilgiler<\/summary>/.test(html)
+    && /<details class="booking-finance-details">\s*<summary>Finansal detaylar<\/summary>/.test(html),
+  'Mobil hizli kayit alanlari basta; ek bilgiler ve finansal detaylar kapali acilir bolumlerde olmali (15.12.2026)'
 );
 
 for (const [id, label] of [

@@ -2132,14 +2132,16 @@ body.auth-pending::after {
   gap: 12px;
 }
 
-.booking-optional-details {
+.booking-optional-details,
+.booking-finance-details {
   margin-top: 14px;
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   background: rgb(var(--rgb-ink) / 0.02);
 }
 
-.booking-optional-details summary {
+.booking-optional-details summary,
+.booking-finance-details summary {
   min-height: 44px;
   padding: 11px 12px;
   cursor: pointer;
@@ -5531,3 +5533,39 @@ button.pricing-day.is-booked:hover { background: var(--fox-info-bg); border-colo
 .rival-scan__table td { padding: 8px 8px 8px 0; border-bottom: 1px solid var(--lx-line); vertical-align: top; color: var(--lx-text); }
 .rival-scan__table .lex-cell__sub { display: block; font-size: 12px; color: var(--lx-text-2); }
 .rival-scan__actions { margin-top: 10px; }
+
+/* Sade rezervasyon girisi + tahsilat + fatura (15.12.2026) */
+.booking-payment-received { grid-column: 1 / -1; }
+.booking-payment-toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 500; color: var(--text-main); }
+#bookingModal .booking-payment-toggle input { width: auto; min-height: 0; }
+.booking-payment-received-fields { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; margin-top: 8px; }
+.booking-payment-received-fields .lex-link-inline { justify-self: start; }
+.booking-notes-group { grid-column: 1 / -1; }
+.booking-notes-group textarea { width: 100%; resize: vertical; }
+.booking-collection { margin-top: 0; padding-top: 0; border-top: 0; margin-bottom: 16px; }
+.booking-collection-summary { margin-bottom: 10px; }
+.booking-collection .lex-kpis.booking-collection-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.booking-collection .booking-collection-summary .lex-kpi__value { font-size: 17px; white-space: nowrap; }
+.booking-collection .booking-collection-summary .lex-kpi { min-width: 0; padding: 8px 10px; }
+.booking-invoice { display: grid; gap: 8px; margin: 10px 0; }
+.booking-invoice-issued { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }
+.booking-invoice-issued button { grid-column: 1 / -1; justify-self: start; }
+.booking-payment-open { margin: 4px 0 8px; }
+.booking-payment-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
+.booking-payment-form .booking-payment-actions button, .booking-payment-form .booking-payment-fill { grid-column: auto; }
+.booking-payment-fill { grid-column: 1 / -1; justify-self: start; }
+.booking-payment-history-title { margin: 14px 0 4px; font-size: 13px; font-weight: 500; }
+.booking-detail-finance { margin-top: 12px; border: 1px solid var(--border-subtle); border-radius: 10px; }
+.booking-detail-finance > summary { min-height: 40px; padding: 10px 12px; cursor: pointer; color: var(--text-muted); font-size: 12px; font-weight: 500; }
+.booking-detail-finance > .booking-detail-grid { padding: 0 12px 10px; }
+.tape-cell[data-tape-booking]:focus-visible { outline: 2px solid var(--fox-info); outline-offset: -2px; }
+.tape-booking-tip { position: fixed; z-index: 950; max-width: 280px; padding: 10px 12px; border-radius: 10px; background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border-subtle); font-size: 12px; pointer-events: none; display: grid; gap: 4px; }
+.tape-booking-tip[hidden] { display: none; }
+.tape-tip-meta, .tape-tip-hint { color: var(--text-muted); font-size: 11px; }
+.tape-tip-lines { display: grid; gap: 2px; margin: 4px 0 0; }
+.tape-tip-lines > div { display: flex; justify-content: space-between; gap: 12px; }
+.tape-tip-lines dd { margin: 0; font-weight: 500; }
+@media (max-width: 640px) {
+  .booking-payment-received-fields, .booking-invoice-issued { grid-template-columns: 1fr; }
+  .reservation-list-table td.reservation-collected, .reservation-list-table td.reservation-outstanding { white-space: nowrap; }
+}

@@ -92,7 +92,8 @@ test('Parser UI has no hidden six-person default', () => {
   assert.doesNotMatch(html, /id="waParsedPax"[^>]*value="6"/);
   assert.doesNotMatch(app, /getElementById\('waParsedPax'\)\.value\) \|\| 6/);
   assert.match(app, /if \(!villa\)[\s\S]*Lütfen rezervasyon için villayı seçiniz/);
-  assert.match(app, /if \(!paxText \|\| !Number\.isFinite\(pax\) \|\| pax <= 0\)/);
+  // Kisi sayisi istege bagli (15.12.2026): bos birakilabilir, yazildiysa pozitif tam sayi olmali.
+  assert.match(app, /if \(paxText !== '' && \(!Number\.isInteger\(pax\) \|\| pax <= 0\)\)/);
 });
 
 console.log(`\nTEST SUMMARY: ${passed} / ${passed + failed} TESTS PASSED (${failed} FAILED)`);

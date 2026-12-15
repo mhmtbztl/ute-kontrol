@@ -468,15 +468,17 @@ async function L274() {
   });
   App.openBookingDetailsPanel(BOOK_1);
   const html = panel ? panel.bodyHtml : '';
-  check(!/Kalan<\/span><strong>15\.000/.test(html) && !/Beklenen net gelir<\/span><strong>20\.000/.test(html),
+  check(!/Kalan tahsilat<\/dt><dd class="lex-kpi__value">15\.000/.test(html) && !/Net rezervasyon geliri<\/dt><dd class="lex-kpi__value">20\.000/.test(html) && /Net rezervasyon geliri<\/dt><dd class="lex-kpi__value">— \(iptal\)/.test(html),
     'L-274a Iptal rezervasyonda tahsil edilecek ve kalan gosterilmez', (html.match(/booking-payment-summary[\s\S]{0,400}/) || [''])[0]);
   check(/iade/i.test(html) && /5\.000/.test(html), 'L-274b Alinan kapora icin iade/mahsup uyarisi cikar');
   check(!/data-onclick="saveBookingPayment/.test(html), 'L-274c Iptal rezervasyona yeni tahsilat formu sunulmaz');
   // Iptal edilmemis rezervasyonda ozet aynen kalir.
   App.getAppData().bookings[0].status = 'CONFIRMED';
   App.openBookingDetailsPanel(BOOK_1);
-  check(/Kalan<\/span><strong>15\.000/.test(panel.bodyHtml), 'L-274d Aktif rezervasyonda kalan tutar gorunur');
-  check(/Beklenen net gelir<\/span><strong>20\.000/.test(panel.bodyHtml) && /Toplam tahsilat<\/span><strong>5\.000/.test(panel.bodyHtml),
+  // 15.12.2026: tahsilat ozeti uc kart (Net rezervasyon geliri · Tahsil edilen · Kalan tahsilat).
+  const kart = (etiket, deger) => new RegExp(etiket + '</dt><dd class="lex-kpi__value">' + deger).test(panel.bodyHtml);
+  check(kart('Kalan tahsilat', '15\\.000'), 'L-274d Aktif rezervasyonda kalan tutar gorunur');
+  check(kart('Net rezervasyon geliri', '20\\.000') && kart('Tahsil edilen', '5\\.000'),
     'K-05c Beklenen net gelir tahsilattan ayri yazilir');
   delete global.SidePanel;
   check(/CANCELLED[\s\S]{0,300}paid_total[\s\S]{0,300}iade/.test(functionBody(read('app.js'), 'async function saveBooking(')), 'L-274e Iptal kaydedilirken tahsilat varsa iade/mahsup notu verilir');
