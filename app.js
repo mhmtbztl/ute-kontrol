@@ -2449,7 +2449,7 @@ async function loadMonthlyCloses() {
   return (currentAppData && currentAppData.closedPeriods) ? currentAppData.closedPeriods : [];
 }
 
-async function closeMonthlyPeriod(year, month) {
+async function closeMonthlyPeriod(year, month, { reload = true } = {}) {
   const tenantId = getActiveTenantId();
   let fms = (typeof FinancialMetricsService !== 'undefined') ? FinancialMetricsService : null;
   if (!fms && typeof require !== 'undefined') {
@@ -2519,6 +2519,7 @@ async function closeMonthlyPeriod(year, month) {
     }
     throw new Error('Dönem kapatılamadı: ' + (error.message || 'Veritabanı hatası'));
   }
+  if (!reload) return data;
   await loadMonthlyCloses();
   if (typeof renderAll === 'function') renderAll();
   return data;
@@ -5733,6 +5734,7 @@ function renderFinanceModule() {
   setEl('finSoldNights', `${totalSoldNights} gece`);
   setEl('finAvgRevPerNight', avgRevPerNight === null ? 'ADR: — (satılan gece yok)' : `ADR ${avgRevPerNight.toLocaleString('tr-TR')} TL (net oda geliri / satılan gece)`);
   renderFinanceOccupancyCard();
+  renderFinanceTargetLines(hasTarget ? Number(targetRev) : null);
 
   // "geçen aya göre" rozetleri de statik HTML'di.
   const prevTotals = computePreviousPeriodTotals();
@@ -5767,6 +5769,39 @@ function renderFinanceModule() {
   // Render Property Finance Scorecards
   renderPropertyFinanceCards(propStats, ciro);
 
+}
+
+// Hedefler kartlarda acikca (kullanici 16.12.2026: "hedefler net bir yerde gozukmuyor").
+// Yalniz kayitli hedef yazilir; girilmemis ya da 0 hedef satiri gizler (uydurma yok).
+// Ciro hedefi donem toplamidir (getConfiguredRevenueTarget); oran ve tutar hedefleri
+// yalniz tek ay seciliyken yazilir, aylar arasinda toplanmaz.
+function financeTargetRecord(filter) {
+  const period = filter && filter.period;
+  if (!/^\d{4}-\d{2}$/.test(period || '')) return null;
+  return todayTargetFor(period, (filter && filter.villa) || 'ALL');
+}
+
+function renderFinanceTargetLines(revenueTarget) {
+  const kayit = financeTargetRecord(currentFilter) || {};
+  const h = v => (Number(v) > 0 ? Number(v) : null);
+  const tl = v => `${Math.round(v).toLocaleString('tr-TR')} TL`;
+  const yuzde = v => `%${Number(v).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}`;
+  const satir = (id, metin) => {
+    const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
+    if (!el) return;
+    el.textContent = metin || '';
+    el.hidden = !metin;
+  };
+  const kar = h(kayit.net_profit_target ?? kayit.netProfit ?? kayit.profit_target ?? kayit.profitTarget);
+  const gider = h(kayit.max_expense_target ?? kayit.maxExpense);
+  const adr = h(kayit.adr_target ?? kayit.adr);
+  const doluluk = h(kayit.occupancy_target ?? kayit.occupancy);
+  const revpar = h(kayit.revpar_target ?? kayit.revpar);
+  satir('finRevTarget', revenueTarget > 0 ? `Hedef ${tl(revenueTarget)}` : '');
+  satir('finProfitTarget', kar ? `Hedef ${tl(kar)}` : '');
+  satir('finExpenseTarget', gider ? `Gider tavanı ${tl(gider)}` : '');
+  satir('finAdrTarget', adr ? `ADR hedefi ${tl(adr)}` : '');
+  satir('finOccupancyTarget', [doluluk ? `Hedef ${yuzde(doluluk)}` : '', revpar ? `RevPAR hedefi ${tl(revpar)}` : ''].filter(Boolean).join(' · '));
 }
 
 // Doluluk ve RevPAR karti (kullanici 08.12.2026: "revpar gibi metrikler"). Hesap yeni
@@ -10795,6 +10830,12 @@ function renderMonthCloseCard() {
   if (detay && !kapali && !kayit && suruyor) {
     detay.textContent = `${ayAdi} devam ediyor. Ay bittikten sonra (ayın son gününden sonra) kapatarak rakamları mühürleyebilirsiniz.`;
   }
+  const topluBtn = document.getElementById('monthCloseBulkBtn');
+  if (topluBtn) {
+    const bekleyen = yetkili ? pendingCloseMonths() : [];
+    topluBtn.hidden = bekleyen.length === 0;
+    topluBtn.textContent = `Geçmiş ayları kapat (${bekleyen.length})`;
+  }
   if (acBtn) {
     acBtn.hidden = !kapali;
     acBtn.disabled = !canReopenMonthClose();
@@ -10951,6 +10992,87 @@ function periodStartsInFuture(p) {
   const buAy = parseInt(bugun.slice(0, 4), 10) * 12 + (parseInt(bugun.slice(5, 7), 10) - 1);
   const hedef = parseInt(p.slice(0, 4), 10) * 12 + (parseInt(p.slice(5, 7), 10) - 1);
   return hedef > buAy;
+}
+
+// Toplu ay kapanisi (kullanici 16.12.2026: "her gecmis donemi kapatmak cok zor").
+// Liste gorev motorunun kuraliyla ayni (monthNeedsClose): bitmis, kapanmamis ve
+// iptal edilmemis gecesi olan aylar. Her ay ayri RPC'dir (close_monthly_period_atomic);
+// biri reddedilirse (ornegin denetim bekleyen temizlik) digerleri yine kapanir ve
+// sonuc ay ay yazilir. Rakamlar Finans ile ayni hesaptan (computeMonthPerformance).
+function pendingCloseMonths(today = getTodayStr()) {
+  const buAy = today.slice(0, 7);
+  const aylar = (Array.isArray(ALL_FINANCIAL_MONTHS) && ALL_FINANCIAL_MONTHS.length) ? ALL_FINANCIAL_MONTHS : computeFinancialMonthRange();
+  return aylar.filter(ym => ym < buAy && monthNeedsClose(ym)).sort();
+}
+
+function openMonthCloseBulkModal() {
+  const modal = document.getElementById('monthCloseBulkModal');
+  if (!modal) return;
+  const liste = document.getElementById('monthCloseBulkList');
+  const err = document.getElementById('monthCloseBulkError');
+  const btn = document.getElementById('monthCloseBulkSubmitBtn');
+  if (err) err.style.display = 'none';
+  const aylar = pendingCloseMonths();
+  const tl = v => `${Math.round(Number(v) || 0).toLocaleString('tr-TR')} TL`;
+  if (liste) {
+    liste.innerHTML = aylar.length ? aylar.map(ym => {
+      const perf = computeMonthPerformance(ym, 'ALL') || {};
+      return `<label class="month-close-bulk-row" data-month="${escapeHtml(ym)}">
+        <input type="checkbox" name="monthCloseBulk" value="${escapeHtml(ym)}" checked>
+        <span class="month-close-bulk-name">${escapeHtml(formatPeriodLabel(ym))}</span>
+        <span class="month-close-bulk-figs">Ciro ${tl(perf.ciro)} · ${Number(perf.nights) || 0} gece</span>
+        <span class="month-close-bulk-result" aria-live="polite"></span>
+      </label>`;
+    }).join('') : '<p class="sub-text">Kapatılmayı bekleyen geçmiş ay yok.</p>';
+  }
+  if (btn) { btn.disabled = !aylar.length; btn.textContent = 'Seçili ayları kapat'; }
+  modal.classList.add('active');
+}
+
+function closeMonthCloseBulkModal() {
+  const modal = document.getElementById('monthCloseBulkModal');
+  if (modal) modal.classList.remove('active');
+}
+
+async function submitMonthCloseBulk(event) {
+  if (event && event.preventDefault) event.preventDefault();
+  const err = document.getElementById('monthCloseBulkError');
+  const btn = document.getElementById('monthCloseBulkSubmitBtn');
+  const secili = Array.from(document.querySelectorAll('#monthCloseBulkList input[name="monthCloseBulk"]:checked')).map(el => el.value).sort();
+  if (err) err.style.display = 'none';
+  if (!secili.length) {
+    if (err) { err.textContent = 'Kapatmak için en az bir ay seçin.'; err.style.display = 'block'; }
+    return;
+  }
+  if (btn) { btn.disabled = true; btn.textContent = 'Kapatılıyor…'; }
+  let kapanan = 0;
+  const hatalar = [];
+  for (const ym of secili) {
+    const satir = document.querySelector(`#monthCloseBulkList [data-month="${ym}"]`);
+    const sonucEl = satir && satir.querySelector('.month-close-bulk-result');
+    if (sonucEl) sonucEl.textContent = 'Kapatılıyor…';
+    try {
+      await closeMonthlyPeriod(parseInt(ym.slice(0, 4), 10), parseInt(ym.slice(5, 7), 10), { reload: false });
+      kapanan += 1;
+      if (sonucEl) { sonucEl.textContent = 'Kapatıldı'; sonucEl.dataset.state = 'ok'; }
+      const kutu = satir && satir.querySelector('input');
+      if (kutu) { kutu.checked = false; kutu.disabled = true; }
+    } catch (e) {
+      const mesaj = String(e && e.message || 'Kapatılamadı').replace(/^Dönem kapatılamadı:\s*/, '');
+      hatalar.push(`${formatPeriodLabel(ym)}: ${mesaj}`);
+      if (sonucEl) { sonucEl.textContent = mesaj; sonucEl.dataset.state = 'error'; }
+    }
+  }
+  try { await loadMonthlyCloses(); } catch (_) {}
+  if (typeof renderAll === 'function') renderAll();
+  if (btn) { btn.textContent = 'Seçili ayları kapat'; btn.disabled = false; }
+  if (!hatalar.length) {
+    closeMonthCloseBulkModal();
+    if (typeof showToast === 'function') showToast(`${kapanan} ay kapatıldı.`, 'success');
+  } else if (err) {
+    err.textContent = `${kapanan} ay kapatıldı, ${hatalar.length} ay kapatılamadı. Nedeni satırında yazıyor.`;
+    err.style.display = 'block';
+  }
 }
 
 function openMonthCloseModal() {

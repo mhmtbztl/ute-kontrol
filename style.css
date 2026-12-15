@@ -5569,3 +5569,21 @@ button.pricing-day.is-booked:hover { background: var(--fox-info-bg); border-colo
   .booking-payment-received-fields, .booking-invoice-issued { grid-template-columns: 1fr; }
   .reservation-list-table td.reservation-collected, .reservation-list-table td.reservation-outstanding { white-space: nowrap; }
 }
+
+/* Finans kartlarinda hedef satiri (kullanici 16.12.2026) */
+.fin-kpi-card .fin-kpi-target { display: block; font-size: 12px; font-weight: 500; color: var(--text-primary); }
+.fin-kpi-card .fin-kpi-target[hidden] { display: none; }
+
+/* Toplu ay kapanisi (kullanici 16.12.2026) */
+.month-close-bulk-list { display: flex; flex-direction: column; border-top: 1px solid var(--border-subtle, var(--lx-line)); }
+.month-close-bulk-row { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; align-items: center; padding: 10px 2px; border-bottom: 1px solid var(--border-subtle, var(--lx-line)); cursor: pointer; }
+.month-close-bulk-name { font-weight: 500; color: var(--text-primary); }
+.month-close-bulk-figs { font-size: 12px; color: var(--text-muted); }
+.month-close-bulk-result { grid-column: 2 / -1; font-size: 12px; color: var(--text-muted); }
+.month-close-bulk-result:empty { display: none; }
+.month-close-bulk-result[data-state="ok"] { color: var(--lx-keep-fg); }
+.month-close-bulk-result[data-state="error"] { color: var(--lx-down-fg); }
+@media (max-width: 640px) {
+  .month-close-bulk-row { grid-template-columns: auto 1fr; }
+  .month-close-bulk-figs { grid-column: 2; }
+}
