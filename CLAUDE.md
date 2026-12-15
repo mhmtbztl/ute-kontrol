@@ -274,7 +274,7 @@ düzenleme formu yalnız paneldeki "Düzenle" ile açılır (`editBookingFromPan
 eskiden form panelin arkasında kalıyordu); takvim kutusu ve liste satırı paneli açar. Fatura durumu `booking_invoice_status`
 (satır yok = Belirtilmedi; Kesilmedi/Kesildi + isteğe bağlı tarih/numara), tahsilattan bağımsız; liste filtresi
 `rezInvoiceFilter`. Göç yokken kod kırılmaz (fatura "phase131 uygulanmadı" der, boş kişi sayısı açık mesajla reddedilir).
-**phase131 test projesine uygulandı; üretimde kullanıcı onayı bekliyor.** Ağı `phase131_booking_collection_live_tests` 17/17,
+**phase131 test projesine ve 16 Aralık 2026'da kullanıcı tarafından üretime uygulandı; üretimde doğrulandı** (`production:readiness` BAŞARILI, `schema_migrations` 131). Ağı `phase131_booking_collection_live_tests` 17/17,
 `npm run test:browser:collection` (1280 + 390 px, 72 kontrol).
 
 K-04 sözleşmesi (kullanıcı kararı 23–25 Eylül 2026; phase45) — **OTA satırları K-05 ile değişti**:
