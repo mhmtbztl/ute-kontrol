@@ -510,6 +510,14 @@ ister; fiyat ekranının gidişat şeridi (`buildPaceFor`) gelene kadar boş kal
 Göç gerekmedi. Ağı `booking_analytics_tests`, `analytics_ui_tests`,
 `analytics_integration_tests` (gerçek app.js ile birebir eşitlik).
 
+**Pazarlama gerektiğinde yüklenir (kullanıcı 17.12.2026, açılış JS bütçesi L-163).** `core/marketing_ui.js` (~115 KB)
+`index.html`'de yoktur; app.js `MARKETING_UI_URL` (damgayı `stamp_assets.js` yazar) ile sekme (`openMarketingWorkspace`),
+"Rapor al" ve `goTo('marketing:…')` ilk istediğinde yükler; modül yüklenince `window.renderMarketingModule`'u kurar ve sekme
+açıksa kendini çizer. app.js'te `renderMarketingModule` adında fonksiyon **bilerek yoktur** (eski demo ekranın koruması,
+`legacy_marketing_removal_tests`). İndirilemezse ekran "Pazarlama yüklenemedi" der, sonraki açılış yeniden dener. Açılış JS
+2,22 MiB sınırının ~109 KB altına indi. Yalnız bir ekranın kullandığı yeni büyük modül de aynı kalıpla yüklenir. Ağı
+`marketing_ui_tests`, `npm run test:browser:marketing-lazy` (1280 + 390 px, 10 kontrol).
+
 **Ana sayfa sunucu anlık görüntüsü tutmaz (21.11.2026).** Eskiden gizli KPI şeridi için
 önbellek vardı ve deftere yazan her fonksiyon onu temizliyordu; şerit kalkınca önbellek ve
 `invalidateExecutiveSnapshotCache` de kalktı (`ui_consistency_tests` F1 yokluğu ölçer). Bugün'ün

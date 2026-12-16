@@ -111,10 +111,16 @@ runTest('Channel listing form preserves property scope and constrained channel v
 
 
 
-runTest('Index integrates one independent marketing entry without app.js edits', () => {
+runTest('Index has one marketing entry; the module loads on demand, not at startup (L-163, 17.12.2026)', () => {
   const index = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
   assert.strictEqual((index.match(/id="tab-marketing"/g) || []).length, 1);
-  assert.strictEqual((index.match(/src="core\/marketing_ui\.js(?:\?v=[a-f0-9]{8})?"/g) || []).length, 1);
+  assert.strictEqual((index.match(/src="core\/marketing_ui\.js/g) || []).length, 0, 'acilista yuklenmemeli');
+  assert.match(app, /const MARKETING_UI_URL = 'core\/marketing_ui\.js\?v=[a-f0-9]{8}';/);
+  assert.match(app, /if \(tabId === 'marketing'\) openMarketingWorkspace\(\);/);
+  assert.match(app, /function openMarketingWorkspace\(\)[\s\S]{0,500}window\.renderMarketingModule\(\)[\s\S]{0,300}loadMarketingUi\(\)/);
+  assert.match(app, /where === 'marketing' && a\) loadMarketingUi\(\)\.then/, 'alt sayfa modul yuklenince acilmali');
+  assert.match(app, /typeof LexBnBMarketingUI === 'undefined'\) \{\s+loadMarketingUi\(\)/, 'rapor modul yokken anlasilir hata vermeli');
   assert.doesNotMatch(index, /id="tab-marketing-legacy"/);
   // Menu etiketi kullanici karariyla degisti (ENVANTER 30.09.2026).
   assert.match(index, /onclick="switchTab\('marketing'\)"[^>]*>Pazarlama</);
@@ -127,7 +133,8 @@ runTest('Marketing bootstrap and lazy dependencies carry current content hashes'
   const hash = file => crypto.createHash('sha1')
     .update(fs.readFileSync(file, 'utf8').replace(/\r\n?/g, '\n'), 'utf8')
     .digest('hex').slice(0, 8);
-  assert.match(index, new RegExp(`core/marketing_ui\\.js\\?v=${hash(path.join(__dirname, 'marketing_ui.js'))}`));
+  const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+  assert.match(app, new RegExp(`core/marketing_ui\\.js\\?v=${hash(path.join(__dirname, 'marketing_ui.js'))}`));
   ['marketing_engine.js', 'marketing_data_service.js', 'marketing_channel_listing_service.js'].forEach(file => {
     assert.match(uiSource, new RegExp(`${file.replace('.', '\\.') }\\?v=${hash(path.join(__dirname, file))}`));
   });

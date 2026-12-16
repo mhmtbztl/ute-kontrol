@@ -4403,6 +4403,10 @@ function buildCurrentPageReport(page) {
     ];
     return ReportEngine.buildReport({ ...base, data: { summary: { ...funnel, total: view.rows.length }, rows, columns } });
   }
+  if (typeof LexBnBMarketingUI === 'undefined') {
+    loadMarketingUi().catch(() => {});
+    throw new Error('Pazarlama ekranı yükleniyor; birkaç saniye sonra yeniden deneyin.');
+  }
   const model = LexBnBMarketingUI.getCurrentModel();
   // Yalniz etiketli ekonomi alanlari; ic tanilama alanlari (rawChannels vb.) rapora girmez (L-146a).
   const economyKeys = ['reservationCount', 'bookedNights', 'roomRevenueBeforeDistribution', 'cleaningRevenue', 'distributionCost', 'roomRevenueAfterDistribution', 'roomAdr', 'netRoomAdr', 'roomRevPar', 'netRoomRevPar'];
@@ -4696,7 +4700,7 @@ function switchTab(tabId) {
     renderLeadSalesWorkspace();
     renderManageLeadsTable();
   }
-  if (tabId === 'marketing') renderMarketingModule();
+  if (tabId === 'marketing') openMarketingWorkspace();
   if (tabId === 'analytics') renderAnalyticsTab();
   renderLexScreenChrome(tabId);
 }
@@ -15986,6 +15990,41 @@ function analyticsMonthPerformance(monthKey, villa) {
 // Analiz modulleri acilista yuklenmez (acilis JS butcesi, L-163): Analiz ya da
 // fiyat ekrani ilk cizildiginde istenir, gelince acik ekran yeniden cizilir.
 // Sira onemli: analytics_ui yuklenirken BookingAnalytics'i alir.
+// Pazarlama ekrani (core/marketing_ui.js, ~115 KB) acilista yuklenmez (kullanici 17.12.2026,
+// acilis JS butcesi L-163): sekme, "Rapor al" ya da goTo('marketing:...') ilk istediginde
+// yuklenir. Modul window.renderMarketingModule'u kurar ve yuklendiginde sekme aciksa kendini
+// cizer; openMarketingWorkspace yuklu ise onu cagirir, degilse once yukler. (app.js'te
+// renderMarketingModule adinda fonksiyon bilerek yok: eski demo ekranin korumasi,
+// legacy_marketing_removal_tests.) Damgayi stamp_assets.js yazar (app.js SATELLITE_FILES'ta).
+const MARKETING_UI_URL = 'core/marketing_ui.js?v=18887ae8';
+let marketingUiLoading = null;
+function loadMarketingUi() {
+  if (typeof LexBnBMarketingUI !== 'undefined') return Promise.resolve(true);
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function' || !document.head) return Promise.resolve(false);
+  if (!marketingUiLoading) {
+    marketingUiLoading = new Promise((resolve, reject) => {
+      const tag = document.createElement('script');
+      tag.src = MARKETING_UI_URL;
+      tag.onload = () => resolve(true);
+      tag.onerror = () => reject(new Error('Pazarlama ekranı yüklenemedi. Bağlantınızı kontrol edip yeniden deneyin.'));
+      document.head.appendChild(tag);
+    });
+    marketingUiLoading.catch(() => {
+      marketingUiLoading = null; // sonraki deneme yeniden yukler
+      const status = document.getElementById('marketingWorkspaceStatus');
+      if (status) status.textContent = 'Pazarlama yüklenemedi. Bağlantınızı kontrol edip sekmeyi yeniden açın.';
+    });
+  }
+  return marketingUiLoading;
+}
+function openMarketingWorkspace() {
+  if (typeof document === 'undefined') return Promise.resolve(null);
+  if (typeof LexBnBMarketingUI !== 'undefined' && typeof window !== 'undefined' && typeof window.renderMarketingModule === 'function') return window.renderMarketingModule();
+  const status = document.getElementById('marketingWorkspaceStatus');
+  if (status && typeof LexBnBMarketingUI === 'undefined') status.textContent = 'Pazarlama yükleniyor…';
+  return loadMarketingUi().catch(() => null);
+}
+
 const ANALYTICS_ENGINE_URL = 'core/booking_analytics.js?v=495fa332';
 const ANALYTICS_UI_URL = 'core/analytics_ui.js?v=b73116b4';
 let analyticsModulesLoading = null;
@@ -25283,7 +25322,8 @@ function goTo(spec) {
   if (where === 'finance' && a) setFinanceView(a);
   if (where === 'operations' && a) setOperationsView(a);
   if (where === 'pricing' && a) setPricingView(a);
-  if (where === 'marketing' && a && typeof LexBnBMarketingUI !== 'undefined' && LexBnBMarketingUI.openView) LexBnBMarketingUI.openView(a);
+  // Pazarlama modulu ilk acilista henuz yuklenmemis olabilir: yuklenince alt sayfa acilir.
+  if (where === 'marketing' && a) loadMarketingUi().then(ok => { if (ok && LexBnBMarketingUI.openView) LexBnBMarketingUI.openView(a); }).catch(() => {});
   return true;
 }
 

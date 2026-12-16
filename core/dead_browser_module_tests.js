@@ -54,8 +54,7 @@ const requiredBrowserModules = [
   'executive_dashboard_service',
   'operations_engine',
   'captcha_gate',
-  'property_analysis_context_ui',
-  'marketing_ui'
+  'property_analysis_context_ui'
 ];
 
 for (const moduleName of requiredBrowserModules) {
