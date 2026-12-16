@@ -2762,10 +2762,14 @@ body.auth-pending::after {
 .booking-payment-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
 .booking-payment-summary > div { display: grid; gap: 3px; padding: 9px; background: rgb(var(--rgb-ink) / .04); border-radius: 8px; }
 .booking-payment-summary span, .booking-payment-row span { color: var(--text-muted); font-size: 11px; }
-.booking-payment-row { display: grid; grid-template-columns: minmax(0,1fr) auto auto; align-items: center; gap: 9px; padding: 8px 0; border-bottom: 1px solid rgb(var(--rgb-ink) / .07); }
+.booking-payment-row { display: grid; grid-template-columns: minmax(0,1fr); grid-auto-flow: column; grid-auto-columns: auto; align-items: center; gap: 9px; padding: 8px 0; border-bottom: 1px solid rgb(var(--rgb-ink) / .07); }
 .booking-payment-row > div { display: grid; gap: 2px; }
-.booking-payment-form { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; margin-top: 12px; }
-.booking-payment-form button { grid-column: 1 / -1; }
+.booking-payment-form, .booking-payment-edit { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; margin-top: 12px; }
+.booking-payment-form button, .booking-payment-edit .booking-payment-actions, .booking-payment-edit .sub-text { grid-column: 1 / -1; }
+.booking-payment-edit[hidden] { display: none; }
+.booking-payment-edit { padding-bottom: 10px; border-bottom: 1px solid rgb(var(--rgb-ink) / .07); }
+.reservation-payment-methods { color: var(--text-muted); }
+.income-collections__title { font-size: 14px; font-weight: 500; margin: 8px 0 4px; }
 /* U-26: odeme alanlari etiketli; etiket metni ustte, alan tam genislik. */
 .booking-payment-field { display: grid; gap: 4px; font-size: 12px; color: var(--text-muted); min-width: 0; }
 .booking-payment-field .form-control { width: 100%; min-height: 36px; }
@@ -2778,8 +2782,8 @@ body.auth-pending::after {
   .ops-row-actions select { width: 100%; min-width: 0; }
   .staff-access { grid-template-columns: 1fr; }
   .staff-field-page { padding: 0; }
-  .booking-payment-summary, .booking-payment-form { grid-template-columns: 1fr; }
-  .booking-payment-row { grid-template-columns: minmax(0,1fr) auto; }
+  .booking-payment-summary, .booking-payment-form, .booking-payment-edit { grid-template-columns: 1fr; }
+  .booking-payment-row { grid-template-columns: minmax(0,1fr) auto; grid-auto-flow: row; }
 }
 
 /* Kanal ekonomisi tablosu: baslik ve deger ayni hizada (metin solda, sayilar sagda). */

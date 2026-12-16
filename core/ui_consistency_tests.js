@@ -378,6 +378,77 @@ try {
   check(orman && !/Dengeli|Şampiyon|Boşluk Riski/.test(orman),
     'O1. Mülk tablosu hüküm etiketi yazmaz (Dengeli/Şampiyon); yalnız ölçülen rakam', orman.slice(0, 200) || 'satır yok');
 
+  // --- TY. Tahsilat yontemi: duzenleme ve gosterim (kullanici 16.12.2026) ------
+  {
+    const PE = require('./booking_payment_engine.js');
+    global.BookingPaymentEngine = PE;
+    const d = PE.collectionsByMethod([
+      { paid_on: '2026-12-01', amount: 3000, method: 'BANK_TRANSFER' }, { paid_on: '2026-12-05', amount: 1000, method: 'CASH' },
+      { paid_on: '2026-12-06', amount: 500, method: null }, { paid_on: '2026-11-30', amount: 9000, method: 'CARD' }
+    ], '2026-12-01', '2026-12-31');
+    check(d.total === 4500 && d.count === 3 && d.rows.map(r => r.label).join('|') === 'Havale/EFT|Nakit|Yöntem belirtilmedi',
+      'TY1. Yönteme göre dağılım ödeme tarihine göre süzülür; yöntemsiz ödeme ayrı satır, tahmin edilmez', JSON.stringify(d));
+    const tl = n => `${Math.round(n).toLocaleString('tr-TR')} TL`;
+    check(app.paymentMethodBreakdownText(PE, [{ amount: 2000, method: 'CASH' }], null, null, tl) === 'Nakit'
+      && app.paymentMethodBreakdownText(PE, [], null, null, tl) === ''
+      && app.paymentMethodBreakdownText(PE, [{ amount: 3000, method: 'BANK_TRANSFER' }, { amount: 1000, method: 'CASH' }], null, null, tl) === 'Havale/EFT 3.000 TL · Nakit 1.000 TL',
+      'TY2. Liste metni: tek yöntem yalnız adı, çoklu yöntem tutarlarıyla; ödeme yoksa boş', 'metin yanlış');
+
+    app.setActiveTenantForTests({ id: '00000000-0000-4000-8000-000000000001', name: 'Test', role: 'owner' });
+    const [yy, mm] = buAy.split('-').map(Number);
+    const odemeler = [
+      { id: 'pay-1', booking_id: 'r1', paid_on: `${buAy}-02`, amount: 3000, kind: 'DEPOSIT', method: 'BANK_TRANSFER' },
+      { id: 'pay-2', booking_id: 'r1', paid_on: `${buAy}-04`, amount: 1000, kind: 'BALANCE', method: 'CASH', note: 'kapıda' },
+      { id: 'pay-x', booking_id: 'rx', paid_on: `${buAy}-04`, amount: 700, kind: 'BALANCE', method: 'CARD' }
+    ];
+    app.setAppData(veri({ bookings: [rezB('r1', 12000), rezB('rx', 5000, { villa: 'V2' })], cleaningTasks: [], bookingPayments: odemeler,
+      villas: { V1: veri().villas.V1, V2: { id: 'p2', slug: 'V2', name: 'Orman Evi', basePrice: 1, activationDate: '2025-01-01' } } }));
+    ayFiltresi();
+    const panel = app.bookingCollectionSectionHtml(app.getAppData().bookings[0]);
+    check(/booking-payment-item" data-payment-id="pay-1"/.test(panel) && /toggleBookingPaymentEdit\(/.test(panel)
+      && /updateBookingPayment\(/.test(panel) && /data-payment-field="method"/.test(panel),
+      'TY3. Ödeme geçmişindeki her satırda "Düzenle" ve yerinde düzenleme formu var', panel.slice(0, 400));
+    const acikForm = app.bookingPaymentEditFormHtml(odemeler[0], app.getAppData().bookings[0]);
+    check(/<option value="BANK_TRANSFER" selected>/.test(acikForm) && !/data-payment-field="paid_on"[^>]*disabled/.test(acikForm)
+      && !/data-payment-field="amount"[^>]*disabled/.test(acikForm),
+      'TY4. Açık ayda form mevcut yöntemi seçili açar; tarih ve tutar değişebilir', acikForm);
+    app.getAppData().closedPeriods = [{ year: yy, month: mm, status: 'CLOSED' }];
+    const kapaliForm = app.bookingPaymentEditFormHtml(odemeler[0], app.getAppData().bookings[0]);
+    check(/data-payment-field="paid_on"[^>]*disabled/.test(kapaliForm) && /data-payment-field="amount"[^>]*disabled/.test(kapaliForm)
+      && !/data-payment-field="method"[^>]*disabled/.test(kapaliForm) && /kapatılmış bir aya/.test(kapaliForm),
+      'TY5. Kapanmış ayda yalnız tür/yöntem/not değişir (sunucu guard_booking_payment ile aynı kural)', kapaliForm);
+    app.getAppData().closedPeriods = [];
+    const dovizForm = app.bookingPaymentEditFormHtml({ ...odemeler[0], currency: 'EUR', original_amount: 100, fx_rate: 30 }, app.getAppData().bookings[0]);
+    check(/data-payment-field="amount"[^>]*disabled/.test(dovizForm), 'TY6. Dövizli ödemenin TL tutarı formda değişmez', dovizForm);
+
+    ['rezSearchInput', 'rezVillaFilter', 'rezStatusFilter', 'rezChannelFilter', 'rezInvoiceFilter', 'rezSortSelect'].forEach(id => { g(id).value = id === 'rezSearchInput' ? '' : (id === 'rezSortSelect' ? 'DEFAULT' : 'ALL'); });
+    g('manageBookingsTableBody').children = [];
+    app.renderManageBookingsTable();
+    const satirHtml = g('manageBookingsTableBody').children.map(tr => tr.innerHTML).join('');
+    check(/reservation-payment-methods">Havale\/EFT 3\.000 ₺ · Nakit 1\.000 ₺</.test(satirHtml),
+      'TY7. Rezervasyon listesinde "Tahsil edilen" altında yönteme göre dağılım yazar', satirHtml.slice(0, 600));
+    check(/Dönemde alınan tahsilat[\s\S]*Havale\/EFT 3\.000 TL · Nakit 1\.000 TL · Kart 700 TL/.test(g('rezTableSummaryPill').innerHTML),
+      'TY8. Rezervasyon özetindeki tahsilat kartı yönteme göre dağılımı gösterir', g('rezTableSummaryPill').innerHTML);
+
+    app.renderIncomeCollections(tl);
+    const fin = g('incomeCollectionsByMethod').innerHTML;
+    check(g('incomeCollectionsSection').hidden === false && /Havale\/EFT<\/span><strong>3\.000 TL/.test(fin) && /Kart<\/span><strong>700 TL/.test(fin)
+      && /3 ödeme, toplam 4\.700 TL/.test(g('incomeCollectionsNote').innerText || g('incomeCollectionsNote').textContent || ''),
+      'TY9. Finans → Gelirler dönemde alınan tahsilatı yönteme göre gösterir', fin + ' | ' + (g('incomeCollectionsNote').innerText || g('incomeCollectionsNote').textContent));
+    app.setCurrentFilter({ ...app.getCurrentFilter ? app.getCurrentFilter() : {}, period: buAy, villa: 'V1', startDate: `${buAy}-01`, endDate: `${buAy}-28` });
+    app.renderIncomeCollections(tl);
+    check(!/Kart/.test(g('incomeCollectionsByMethod').innerHTML), 'TY10. Mülk süzgeci rezervasyonun mülküne göre uygulanır', g('incomeCollectionsByMethod').innerHTML);
+    app.setActiveTenantForTests({ id: '00000000-0000-4000-8000-000000000001', name: 'Test', role: 'staff' });
+    app.renderIncomeCollections(tl);
+    check(g('incomeCollectionsSection').hidden === true, 'TY11. Satış verisini okuyamayan rolde bölüm gizli ("0 TL" yazılmaz)', 'görünüyor');
+    app.setActiveTenantForTests(null);
+    const SRC = fs.readFileSync(path.join(KOK, 'app.js'), 'utf8');
+    const govde = SRC.slice(SRC.indexOf('async function updateBookingPayment'), SRC.indexOf('/** "Tahsilat ekle"'));
+    check(/from\('booking_payments'\)\.update\(patch\)/.test(govde) && /requireCloudForWrite/.test(govde) && /data\.length === 0/.test(govde)
+      && /'toggleBookingPaymentEdit', 'updateBookingPayment'/.test(fs.readFileSync(path.join(KOK, 'core', 'action_dispatch.js'), 'utf8')),
+      'TY12. Düzenleme kaydı yerinde günceller, bulut kapısından geçer, 0 satırda "kaydedildi" demez; eylemler izin listesinde', 'gövde eksik');
+  }
+
   // --- P. Toplu aktarim ozeti kayit basi metriklere girmez (L-103) ------------
   const ozet = rezB('toplu', 90000, { guest: 'TOPLU AKTARIM — Ocak 2026', checkIn: `${buAy}-01`, checkOut: `${buAy}-10`, nights: 9, channel: 'DIRECT' });
   check(app.isBulkSummaryBooking(ozet) && !app.isBulkSummaryBooking(rezB('r1', 1)),
@@ -389,6 +460,23 @@ try {
   app.renderManageBookingsTable();
   check(/Rezervasyon<\/dt><dd class="lex-kpi__value"><strong>1<\/strong><\/dd><dd class="lex-kpi__sub">\+ 1 toplu aktarım özeti/.test(g('rezTableSummaryPill').innerHTML),
     'P2. Rezervasyon listesi özeti rezervasyon saymaz, ayrı yazar', g('rezTableSummaryPill').innerHTML);
+  // --- SR. Rezervasyon listesi siralamasi (kullanici 16.12.2026) ------------
+  {
+    const satir = (id, checkIn, gross, status = 'CONFIRMED') => ({ booking: { id, checkIn, gross, status } });
+    const satirlar = [satir('a', '2026-01-05', 300), satir('b', '2026-01-02', 900), satir('c', '2026-01-09', 500), satir('x', '2026-01-01', 9999, 'CANCELLED')];
+    const ciroOf = r => ({ netRoomRevenue: r.booking.gross });
+    const ids = mod => app.sortReservationListRows(satirlar, mod, ciroOf).map(r => r.booking.id).join('');
+    check(ids('DEFAULT') === 'abcx', 'SR1. Önerilen sıralama gelen sırayı korur', ids('DEFAULT'));
+    check(ids('CHECKIN_DESC') === 'cabx' && ids('CHECKIN_ASC') === 'xbac',
+      'SR2. Giriş tarihine göre iki yönde sıralanır', ids('CHECKIN_DESC') + ' / ' + ids('CHECKIN_ASC'));
+    check(ids('REVENUE_DESC') === 'bcax' && ids('REVENUE_ASC') === 'acbx',
+      'SR3. Ciroya göre iki yönde sıralanır; cirosu olmayan iptal her iki yönde sonda', ids('REVENUE_DESC') + ' / ' + ids('REVENUE_ASC'));
+    check(satirlar.map(r => r.booking.id).join('') === 'abcx', 'SR4. Sıralama gelen diziyi değiştirmez', 'dizi değişti');
+    check(/id="rezSortSelect"[^>]*data-onchange="onReservationSortChange\(\)"/.test(INDEX2)
+      && /'onReservationSortChange'/.test(fs.readFileSync(path.join(KOK, 'core', 'action_dispatch.js'), 'utf8')),
+      'SR5. Filtre satırında sıralama seçicisi var ve eylemi izin listesinde', 'seçici ya da izin eksik');
+  }
+
   app.renderTapeChart();
   const takvim = g('tapeChartContainer').innerHTML;
   // L-198: not, ozetin gecesini ve tutarini rozetle soyler; hucrelere yine cizilmez.
