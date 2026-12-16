@@ -3085,6 +3085,13 @@ body.side-panel-open { overflow: hidden; }
 /* K-05 tutar girisi: secili olmayan tutar hesaplanir, salt okunur gorunur. */
 .booking-amount-group .booking-entry-mode { margin-bottom: 4px; }
 .booking-amount-group input[readonly] { background: transparent; border-style: dashed; color: var(--text-secondary); }
+/* Dovizli rezervasyon (phase133): para birimi ve kur yan yana; telefonda alt alta. */
+.booking-currency-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-bottom: 8px; }
+.booking-currency-row[hidden], #resFxRateGroup[hidden], #resFxNote[hidden] { display: none; }
+#resFxNote { display: block; color: var(--text-secondary); margin: 0 0 8px; }
+.reservation-fx { color: var(--text-secondary); }
+.booking-fx-note strong { font-weight: 500; }
+@media (max-width: 640px) { .booking-currency-row { grid-template-columns: 1fr; } }
 .finance-collection-row { margin: 10px 0; }
 .finance-collection-inputs { display: grid; grid-template-columns: minmax(0, 1fr) 80px; gap: 8px; }
 .booking-tax-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
