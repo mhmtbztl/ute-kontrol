@@ -88,7 +88,7 @@ test('X8 bicim: doviz sembolu ve TL', () => {
 });
 
 // --- Form (sahte DOM) -------------------------------------------------------
-function loadForm() {
+function loadForm(lookup) {
   const els = {};
   const el = id => els[id] || (els[id] = { id, value: '', checked: false, readOnly: false, required: false, textContent: '', hidden: false, children: [], innerHTML: '',
     dataset: {}, classList: { toggle() {} }, setAttribute() {}, querySelectorAll: () => [], closest: () => null });
@@ -106,11 +106,12 @@ function loadForm() {
     canManageTenantRole: () => true,
     calculateLivePreview: () => {},
     renderResCalendar: () => {},
-    getTodayStr: () => '2026-12-16'
+    getTodayStr: () => '2026-12-16',
+    lookupTcmbRate: lookup || (() => Promise.resolve(null))
   };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'booking_finance_ui.js'), 'utf8')
-    + '\n;this.__ui = { read: readExtendedBookingEconomics, setMode: setBookingEntryMode, init: initBookingFinanceForm, currency: handleBookingCurrencyChange };', ctx);
+    + '\n;this.__ui = { read: readExtendedBookingEconomics, setMode: setBookingEntryMode, init: initBookingFinanceForm, currency: handleBookingCurrencyChange, rateInput: handleBookingFxRateInput };', ctx);
   ctx.__ui.init(null);
   return { ui: ctx.__ui, el };
 }
@@ -198,5 +199,71 @@ test('S1 bookingCollectionSummary dovizli kayitta kalani dovizden, TL kalani rez
   assert.equal(tl.remaining, 900);
 });
 
-console.log(`\nTEST SUMMARY: ${passed} / ${passed + failed} TESTS PASSED`);
-if (failed) process.exit(1);
+// --- Asama 2: TCMB kuru otomatik (sahte okuma) ---------------------------------
+async function atest(name, fn) {
+  try { await fn(); passed++; console.log('[PASS] ' + name); }
+  catch (e) { failed++; console.error('[FAIL] ' + name + ': ' + e.message); }
+}
+(async () => {
+  await atest('A1 EUR secilince TCMB alis kuru (giris gunu) alana gelir, kaynak yazilir', async () => {
+    const sorgu = [];
+    const { ui, el } = loadForm((c, d) => { sorgu.push(c + ' ' + d); return Promise.resolve({ rate: 36.85, bulletinDate: '2026-12-15' }); });
+    el('resCurrency').value = 'EUR';
+    ui.currency();
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(sorgu, ['EUR 2026-12-16']);
+    assert.equal(el('resFxRate').value, '36,85');
+    assert.match(el('resFxRateSource').textContent, /TCMB döviz alış kuru · 15\.12\.2026 bülteni/);
+    el('resNetAmount').value = '1000';
+    assert.equal(ui.read().financeInput.fx.rate, 36.85);
+  });
+  await atest('A2 TCMB kuru yoksa alan bos kalir ve elle yazilmasi istenir (uydurulmaz)', async () => {
+    const { ui, el } = loadForm(() => Promise.resolve(null));
+    el('resCurrency').value = 'USD';
+    ui.currency();
+    await new Promise(r => setImmediate(r));
+    assert.equal(el('resFxRate').value, '');
+    assert.match(el('resFxRateSource').textContent, /bulunamadı; kuru elle yazın/);
+  });
+  await atest('A3 elle yazilan kur TCMB yaniti gelince ezilmez', async () => {
+    let coz;
+    const { ui, el } = loadForm(() => new Promise(r => { coz = r; }));
+    el('resCurrency').value = 'EUR';
+    ui.currency();
+    el('resFxRate').value = '37,5';
+    ui.rateInput();
+    coz({ rate: 36.85, bulletinDate: '2026-12-15' });
+    await new Promise(r => setImmediate(r));
+    assert.equal(el('resFxRate').value, '37,5');
+    assert.equal(el('resFxRateSource').textContent, 'Elle girildi.');
+  });
+  await atest('A4 para birimi degisince eski dovizin kuru tasinmaz', async () => {
+    const { ui, el } = loadForm(c => Promise.resolve(c === 'EUR' ? { rate: 36.85, bulletinDate: '2026-12-15' } : null));
+    el('resCurrency').value = 'EUR';
+    ui.currency();
+    await new Promise(r => setImmediate(r));
+    el('resCurrency').value = 'GBP';
+    ui.currency();
+    await new Promise(r => setImmediate(r));
+    assert.equal(el('resFxRate').value, '', 'EUR kuru GBP icin kullanilmaz');
+  });
+  await atest('A5 kayitli dovizli rezervasyonun kuru TCMB ile degistirilmez', async () => {
+    let cagrildi = 0;
+    const { ui, el } = loadForm(() => { cagrildi++; return Promise.resolve({ rate: 99, bulletinDate: '2026-12-15' }); });
+    const fxInput = { amount: 1000, cleanFee: 0, discount: 0, commission: 0, paymentCommission: 0, commissionMode: 'amount', entryMode: 'GROSS', tax: { enabled: false }, extras: [] };
+    ui.init({ id: 'b7', discount: 0, financialDetails: { input: { ...Fx.scaleFinanceInput(fxInput, 36), fx: { currency: 'EUR', rate: 36, rateDate: '2026-11-01', due: 1000, input: fxInput } } } });
+    ui.currency();
+    await new Promise(r => setImmediate(r));
+    assert.equal(Number(el('resFxRate').value), 36);
+    assert.equal(cagrildi, 0);
+    assert.match(el('resFxRateSource').textContent, /Kayıtlı kur · 01\.11\.2026/);
+  });
+  await atest('A6 app.js: ilk tahsilat odeme gunu farkliysa o gunun TCMB kuruyla, tahsilat formu odeme tarihine gore', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    assert.match(src, /if \(fx && paidOn !== fx\.rateDate\) \{\s*const tcmb = await lookupTcmbRate\(fx\.currency, paidOn\);/);
+    assert.match(src, /amount: fx \? BookingFx\.toTl\(tutar, odemeKuru\)/);
+    assert.match(src, /id="bookingPaymentDate" class="form-control" type="date" data-onchange="refreshBookingPaymentFxRate\(\)"/);
+  });
+  console.log(`\nTEST SUMMARY: ${passed} / ${passed + failed} TESTS PASSED`);
+  if (failed) process.exit(1);
+})();

@@ -1,0 +1,39 @@
+name: FX rates (TCMB)
+
+# Dovizli rezervasyon, Asama 2: TCMB gunluk kur bulteni public.fx_rates'e yazilir.
+# TCMB bulteni ~15:30 (Istanbul, 12:30 UTC) yayimlar; ikinci kosu gecikmeyi yakalar.
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'Kac gun geriye doldurulsun (1-800, ilk doldurma icin 400)'
+        required: false
+        default: '14'
+  schedule:
+    - cron: '45 12 * * 1-5'
+    - cron: '15 15 * * 1-5'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fx-rates
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      FX_DAYS: ${{ github.event.inputs.days || '14' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Fetch TCMB bulletins into fx_rates
+        run: npm run fx:sync

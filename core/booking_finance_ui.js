@@ -11,6 +11,7 @@ let bookingEntryMode = 'NET';
 // girildigi gundur; duzenlemede kur degismedikce korunur.
 let bookingFxRateDate = null;
 let bookingFxSavedRate = null;
+let bookingFxSavedCurrency = null;
 const financeEl = id => document.getElementById(id);
 const financeValue = id => financeEl(id)?.value ?? '';
 const financeSet = (id, value) => { if (financeEl(id)) financeEl(id).value = value ?? ''; };
@@ -38,6 +39,13 @@ function initBookingFinanceForm(booking) {
   financeSet('resFxRate', kayitliFx ? kayitliFx.rate : '');
   bookingFxRateDate = kayitliFx ? (kayitliFx.rateDate || null) : null;
   bookingFxSavedRate = kayitliFx ? Number(kayitliFx.rate) : null;
+  bookingFxSavedCurrency = kayitliFx ? kayitliFx.currency : null;
+  // Kayitli kur elle girilmis sayilir (TCMB uzerine yazmaz); yeni kayitta kur bos ve otomatik.
+  if (financeEl('resFxRate')) {
+    financeEl('resFxRate').dataset.auto = kayitliFx ? '' : '1';
+    financeEl('resFxRate').dataset.cur = kayitliFx ? kayitliFx.currency : '';
+  }
+  financeText('resFxRateSource', kayitliFx ? `Kayıtlı kur${kayitliFx.rateDate ? ' · ' + bookingFxTrDate(kayitliFx.rateDate) : ''}` : '');
   applyBookingCurrencyUi();
   bookingFinanceCommissionMode = bookingFinanceDraft?.commissionMode || (booking ? 'amount' : 'rate');
   bookingCleaningIsManual = !!booking;
@@ -148,8 +156,43 @@ function applyBookingCurrencyUi() {
   if (financeEl('resFxRate')) financeEl('resFxRate').required = yabanci;
   if (!yabanci && financeEl('resFxNote')) { financeEl('resFxNote').hidden = true; financeText('resFxNote', ''); }
 }
+function bookingFxTrDate(iso) { return String(iso || '').split('-').reverse().join('.'); }
 function handleBookingCurrencyChange() {
   applyBookingCurrencyUi();
+  const el = financeEl('resFxRate'), cur = bookingFormCurrency();
+  // Baska para biriminin kuru tasinmaz: kayitli rezervasyonun kendi dovizine donulurse kayitli kur geri gelir.
+  if (el && cur !== 'TRY' && el.dataset.cur !== cur) {
+    const kayitli = bookingFxSavedRate !== null && cur === bookingFxSavedCurrency;
+    el.value = kayitli ? bookingFxSavedRate : '';
+    el.dataset.auto = kayitli ? '' : '1';
+    el.dataset.cur = cur;
+    financeText('resFxRateSource', '');
+  }
+  calculateLivePreview();
+  autoFillBookingFxRate();
+}
+/** Asama 2: secilen doviz icin TCMB doviz alis kuru (rezervasyonun girildigi gun). Elle yazilan kur
+ *  ezilmez; TCMB kuru yoksa alan bos kalir ve elle yazilir (kur uydurulmaz). */
+let bookingFxLookupSeq = 0;
+function autoFillBookingFxRate() {
+  const el = financeEl('resFxRate'), cur = bookingFormCurrency();
+  if (!el || cur === 'TRY' || el.dataset.auto !== '1' || typeof lookupTcmbRate !== 'function') return Promise.resolve(false);
+  const seq = ++bookingFxLookupSeq;
+  const tarih = bookingFxRateDate || getTodayStr();
+  financeText('resFxRateSource', 'TCMB kuru aranıyor…');
+  return lookupTcmbRate(cur, tarih).then(r => {
+    if (seq !== bookingFxLookupSeq || bookingFormCurrency() !== cur || el.dataset.auto !== '1') return false;
+    if (!r) { financeText('resFxRateSource', 'TCMB kuru bulunamadı; kuru elle yazın.'); return false; }
+    el.value = String(r.rate).replace('.', ',');
+    financeText('resFxRateSource', `TCMB döviz alış kuru · ${bookingFxTrDate(r.bulletinDate)} bülteni. Değiştirebilirsiniz.`);
+    calculateLivePreview();
+    return true;
+  }, () => false);
+}
+function handleBookingFxRateInput() {
+  const el = financeEl('resFxRate');
+  if (el) el.dataset.auto = '';
+  financeText('resFxRateSource', 'Elle girildi.');
   calculateLivePreview();
 }
 
