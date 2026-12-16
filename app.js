@@ -6240,6 +6240,32 @@ async function deleteIncomeEntry(id) {
 }
 
 /** Finans > Gelirler karti: defterle ayni rakamlar ve donemin gelir kayitlari. */
+/**
+ * Finans → Gelirler: secili donemde ALINAN tahsilat, yonteme gore (kullanici 16.12.2026).
+ * Donem odeme tarihine (paid_on) gore secilir, mulk suzgeci rezervasyonun mulkudur.
+ * Tahsilat nakit hareketidir: ciroya, toplam gelire ve kara girmez; bu yuzden
+ * gelir kartlarinin altinda ayri durur. Satis verisini okuyamayan rolde (izin matrisi)
+ * odemeler yuklenmez; "0 TL" gostermek yanlis olurdu, bolum gizlenir.
+ */
+function renderIncomeCollections(tl) {
+  const bolum = document.getElementById('incomeCollectionsSection');
+  if (!bolum) return;
+  const engine = getBookingPaymentEngine();
+  if (!engine || !canReadSalesRole(activeTenant?.role)) { bolum.hidden = true; return; }
+  bolum.hidden = false;
+  const aralik = currentFilter.period === 'ALL' ? null : getFilterDateRange();
+  const villaOf = new Map((appData.bookings || []).map(b => [String(b.id), b.villa]));
+  const odemeler = (appData.bookingPayments || []).filter(p =>
+    currentFilter.villa === 'ALL' || villaOf.get(String(p.booking_id)) === currentFilter.villa);
+  const d = engine.collectionsByMethod(odemeler, aralik?.start || null, aralik?.end || null);
+  setEl('incomeCollectionsNote', d.count
+    ? `Seçili dönemde ödeme tarihine göre ${d.count} ödeme, toplam ${tl(d.total)}. Tahsilat nakit hareketidir; ciroyu ve kârı değiştirmez.`
+    : 'Seçili dönemde ödeme kaydı yok. Tahsilat rezervasyon ayrıntısındaki "Tahsilat ekle" ile girilir.');
+  const kutu = document.getElementById('incomeCollectionsByMethod');
+  if (!kutu) return;
+  kutu.innerHTML = d.rows.map(r => `<button type="button" class="income-summary-item fox-card fox-card--${r.method ? 'income' : 'neutral'} fox-card--link" data-onclick="goTo('reservations')" title="Rezervasyonları aç"><span>${escapeHtml(r.label)}</span><strong>${escapeHtml(tl(r.amount))}</strong><small>${r.count} ödeme · %${d.total > 0 ? Math.round(r.amount / d.total * 100) : 0}</small></button>`).join('');
+}
+
 function renderIncomeSection(ledger) {
   if (typeof document === 'undefined' || !document.getElementById('incomeEntriesBody')) return;
   const tl = v => `${Math.round(v || 0).toLocaleString('tr-TR')} TL`;
@@ -6261,6 +6287,7 @@ function renderIncomeSection(ledger) {
   setEl('incomeOtherBreakdown', dagilim || 'Elle girilen');
   setEl('incomeTotalVal', tl(ledger.totalRevenue));
   setEl('incomeCapitalVal', tl(ledger.capitalIn));
+  renderIncomeCollections(tl);
 
   const govde = document.getElementById('incomeEntriesBody');
   if (appData.phase97SchemaReady === false) {
@@ -8866,7 +8893,9 @@ function bookingCollectionSectionHtml(booking) {
   const gecmis = c.payments.length ? c.payments.map(payment => {
     const deleteButton = silebilir
       ? `<button type="button" class="btn btn-danger btn-sm" data-onclick="deleteBookingPayment(decodeURIComponent('${encodeActionArg(payment.id)}'), decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Sil</button>` : '';
-    return `<div class="booking-payment-row"><div><strong>${escapeHtml(paymentEngine?.kindLabel(payment.kind) || payment.kind || '—')}</strong><span>${escapeHtml(formatTrDate(payment.paid_on))} · ${escapeHtml(paymentEngine?.methodLabel(payment.method) || payment.method || '—')}</span>${payment.note ? `<span>${escapeHtml(payment.note)}</span>` : ''}</div><strong>${payment.currency && Number(payment.original_amount) > 0 ? `${escapeHtml(BookingFx.format(payment.original_amount, payment.currency))} <span class="sub-text">${escapeHtml(money(payment.amount))} · kur ${escapeHtml(BookingFx.formatRate(payment.fx_rate))}</span>` : money(payment.amount)}</strong>${deleteButton}</div>`;
+    const editButton = yazabilir
+      ? `<button type="button" class="btn btn-secondary btn-sm booking-payment-edit-open" aria-label="Ödemeyi değiştir" data-onclick="toggleBookingPaymentEdit(decodeURIComponent('${encodeActionArg(payment.id)}'), true)">Değiştir</button>` : '';
+    return `<div class="booking-payment-item" data-payment-id="${escapeHtml(String(payment.id))}"><div class="booking-payment-row"><div><strong>${escapeHtml(paymentEngine?.kindLabel(payment.kind) || payment.kind || '—')}</strong><span>${escapeHtml(formatTrDate(payment.paid_on))} · ${escapeHtml(paymentEngine?.methodLabel(payment.method) || payment.method || '—')}</span>${payment.note ? `<span>${escapeHtml(payment.note)}</span>` : ''}</div><strong>${payment.currency && Number(payment.original_amount) > 0 ? `${escapeHtml(BookingFx.format(payment.original_amount, payment.currency))} <span class="sub-text">${escapeHtml(money(payment.amount))} · kur ${escapeHtml(BookingFx.formatRate(payment.fx_rate))}</span>` : money(payment.amount)}</strong>${editButton}${deleteButton}</div>${yazabilir ? bookingPaymentEditFormHtml(payment, booking) : ''}</div>`;
   }).join('') : '<div class="empty-state">Henüz ödeme kaydı yok.</div>';
 
   // Kapora kanal ayarina baglidir (M54): OTA'da platform tahsil eder, kapora
@@ -8894,6 +8923,104 @@ function bookingCollectionSectionHtml(booking) {
   return `<section class="booking-payments booking-collection"><h3>Tahsilat</h3>${ozet}${iptalNotu}${faturaHtml}${tahsilatFormu}
     <h4 class="booking-payment-history-title">Ödeme takibi · geçmiş</h4>${gecmis}
     <p class="sub-text">Ödeme nakit hareketidir; rezervasyon cirosunu değiştirmez. Temizlik ve diğer giderler kalan tahsilatı azaltmaz.</p></section>`;
+}
+
+/**
+ * Tahsilat duzenleme (kullanici 16.12.2026: "kaydi silip ayni tutarla yeniden eklemek
+ * pratik degil"). Kayit yerinde guncellenir; gecmis satiri ve kimligi korunur.
+ * Kapanmis aya dusen odemede yalniz tur, yontem ve not degisir: sunucu (phase57
+ * guard_booking_payment) tarih ve tutar degisimini reddeder; form ayni kurali
+ * onceden gosterir. Dovizli odemede TL tutari doviz × kurdur: burada degismez.
+ * Yazma yetkisi RLS ile ayni: can_write_sales (silme yalniz yonetim).
+ */
+function bookingPaymentEditFormHtml(payment, booking) {
+  const kapali = isPeriodClosed(payment.paid_on);
+  const doviz = !!payment.currency;
+  const secenek = (liste, secili) => liste.map(([v, l]) => `<option value="${v}"${String(secili || '') === v ? ' selected' : ''}>${l}</option>`).join('');
+  const turler = [['DEPOSIT', 'Kapora'], ['INTERIM', 'Ara ödeme'], ['BALANCE', 'Kalan']];
+  const yontemler = [['', 'Yöntem —'], ['CASH', 'Nakit'], ['BANK_TRANSFER', 'Havale/EFT'], ['CARD', 'Kart'], ['OTA', 'OTA'], ['OTHER', 'Diğer']];
+  const kilitNotu = kapali ? 'Bu ödeme kapatılmış bir aya ait: yalnız tür, yöntem ve not değiştirilebilir.'
+    : (doviz ? 'Dövizli ödemenin tutarı burada değişmez; yanlışsa silip yeniden ekleyin.' : '');
+  return `<div class="booking-payment-edit" hidden>
+      <label class="booking-payment-field">Tür<select class="form-control" data-payment-field="kind">${secenek(turler, payment.kind)}</select></label>
+      <label class="booking-payment-field">Yöntem<select class="form-control" data-payment-field="method">${secenek(yontemler, payment.method)}</select></label>
+      <label class="booking-payment-field">Ödeme tarihi<input class="form-control" type="date" data-payment-field="paid_on" value="${escapeHtml(String(payment.paid_on || ''))}"${kapali ? ' disabled' : ''}></label>
+      <label class="booking-payment-field">Tutar (₺)<input class="form-control" type="number" min="0.01" step="0.01" inputmode="decimal" data-payment-field="amount" value="${escapeHtml(String(Number(payment.amount) || ''))}"${kapali || doviz ? ' disabled' : ''}></label>
+      <label class="booking-payment-field booking-payment-note">Not (isteğe bağlı)<input class="form-control" maxlength="1000" data-payment-field="note" value="${escapeHtml(payment.note || '')}"></label>
+      ${kilitNotu ? `<p class="sub-text">${escapeHtml(kilitNotu)}</p>` : ''}
+      <div class="booking-payment-actions"><button type="button" class="btn btn-secondary" data-onclick="toggleBookingPaymentEdit(decodeURIComponent('${encodeActionArg(payment.id)}'), false)">Vazgeç</button><button type="button" class="btn btn-primary" data-onclick="updateBookingPayment(decodeURIComponent('${encodeActionArg(payment.id)}'), decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Kaydet</button></div>
+    </div>`;
+}
+
+function bookingPaymentItemEl(paymentId) {
+  if (typeof document === 'undefined') return null;
+  return [...document.querySelectorAll('.booking-payment-item')].find(el => el.dataset && el.dataset.paymentId === String(paymentId)) || null;
+}
+
+function toggleBookingPaymentEdit(paymentId, acik) {
+  const item = bookingPaymentItemEl(paymentId);
+  const form = item?.querySelector('.booking-payment-edit');
+  if (!form) return false;
+  form.hidden = !acik;
+  const ac = item.querySelector('.booking-payment-edit-open');
+  if (ac) ac.hidden = !!acik;
+  if (acik) form.querySelector('[data-payment-field="method"]')?.focus();
+  return true;
+}
+
+let bookingPaymentUpdating = false;
+async function updateBookingPayment(paymentId, bookingId) {
+  if (!canWriteSalesRole(activeTenant?.role)) return false;
+  if (bookingPaymentUpdating) return false; // cift tiklama
+  const payment = (appData.bookingPayments || []).find(p => String(p.id) === String(paymentId));
+  const item = bookingPaymentItemEl(paymentId);
+  if (!payment || !item) return false;
+  const alan = ad => item.querySelector(`[data-payment-field="${ad}"]`);
+  const kind = alan('kind')?.value || '';
+  const method = alan('method')?.value || null;
+  const note = (alan('note')?.value || '').trim() || null;
+  const patch = { kind, method, note };
+  const tarihAlani = alan('paid_on'), tutarAlani = alan('amount');
+  if (tarihAlani && !tarihAlani.disabled) patch.paid_on = tarihAlani.value || '';
+  if (tutarAlani && !tutarAlani.disabled) patch.amount = Number(tutarAlani.value);
+  if (!['DEPOSIT', 'INTERIM', 'BALANCE'].includes(kind)
+    || ('paid_on' in patch && !/^\d{4}-\d{2}-\d{2}$/.test(patch.paid_on))
+    || ('amount' in patch && !(patch.amount > 0))) {
+    if (typeof showToast === 'function') showToast('⚠️ Tutar, tarih ve ödeme türünü kontrol edin.', 'error');
+    return false;
+  }
+  if ('paid_on' in patch && patch.paid_on !== payment.paid_on && isPeriodClosed(patch.paid_on)) {
+    if (typeof showToast === 'function') showToast('⚠️ Seçilen tarih kapatılmış bir aya düşüyor; ödeme oraya taşınamaz.', 'error');
+    return false;
+  }
+  if ('amount' in patch && roundMoney(patch.amount) > roundMoney(Number(payment.amount) || 0)) {
+    const booking = (appData.bookings || []).find(b => String(b.id) === String(bookingId));
+    const ozet = bookingCollectionSummary(booking);
+    const digerleri = roundMoney((ozet?.paid || 0) - (Number(payment.amount) || 0));
+    if (ozet && ozet.due !== null && !ozet.fx && roundMoney(digerleri + patch.amount) > ozet.due) {
+      const evet = await uiAskConfirm({ title: 'Tahsil edilecekten fazla', message: `Bu tutarla toplam tahsilat ${roundMoney(digerleri + patch.amount).toLocaleString('tr-TR')} ₺ olur; tahsil edilecek ${ozet.due.toLocaleString('tr-TR')} ₺. Yine de kaydedilsin mi?`, okText: 'Kaydet' });
+      if (!evet) return false;
+    }
+  }
+  bookingPaymentUpdating = true;
+  try {
+    requireCloudForWrite('Rezervasyon ödemesi düzenleme', getActiveTenantId());
+    const { data, error } = await supabaseClient.from('booking_payments').update(patch)
+      .eq('id', paymentId).eq('tenant_id', getActiveTenantId()).select('id');
+    if (error) throw error;
+    // RLS satiri gormezse hata donmez, 0 satir doner: kaydedildi denmez.
+    if (!Array.isArray(data) || data.length === 0) throw new Error('Ödeme kaydı bulunamadı ya da bu rol düzenleyemez.');
+    Object.assign(payment, patch);
+    await refreshAfterBookingPayment(bookingId, null);
+    if (typeof showToast === 'function') showToast('✅ Ödeme güncellendi. Ciro değişmedi.', 'success');
+    return true;
+  } catch (error) {
+    if (typeof showToast === 'function') showToast('⚠️ Ödeme güncellenemedi: ' + getFriendlyAuthErrorMessage(error), 'error');
+    try { await refreshAfterBookingPayment(bookingId, null); } catch (_) { /* ekran gercege cekilemedi */ }
+    return false;
+  } finally {
+    bookingPaymentUpdating = false;
+  }
 }
 
 /** "Tahsilat ekle": form acilir, her acilista yeni tekrar-deneme anahtari uretilir. */
@@ -9046,7 +9173,7 @@ function getFilteredReservationListRows() {
     bookings: appData.bookings || [], cleaningTasks: appData.cleaningTasks || [], today: todayStr,
     rangeStart: reservationListRange.start, rangeEnd: reservationListRange.end
   });
-  return visibleRows.filter(({ booking: b }) => {
+  const filtered = visibleRows.filter(({ booking: b }) => {
     // Villa Filter
     if (villaFilter !== 'ALL' && b.villa !== villaFilter) return false;
     
@@ -9064,7 +9191,59 @@ function getFilteredReservationListRows() {
 
     return true;
   });
+  const sortMode = document.getElementById('rezSortSelect')?.value || 'DEFAULT';
+  return sortReservationListRows(filtered, sortMode, row =>
+    computeReservationRowEconomics(row.booking, row.cleaningTask, reservationListRange.start, reservationListRange.end));
+}
 
+/**
+ * Rezervasyon listesi siralamasi. DEFAULT buildReservationListView sirasidir
+ * (iceride → yaklasan → gecmis). Ciro, tablodaki "Ciro" sutunuyla ayni sayidir:
+ * secili araliga dusen net oda geliri payi. Iptal kaydin cirosu yoktur ("—");
+ * ciro siralamasinda her iki yonde de sona gider. Esitlikte giris tarihi karar verir.
+ */
+function sortReservationListRows(rows, mode, economicsOf) {
+  const list = Array.isArray(rows) ? rows.slice() : [];
+  const giris = r => String(r.booking?.checkIn || '');
+  if (mode === 'CHECKIN_DESC') return list.sort((a, b) => giris(b).localeCompare(giris(a)));
+  if (mode === 'CHECKIN_ASC') return list.sort((a, b) => giris(a).localeCompare(giris(b)));
+  if (mode === 'REVENUE_DESC' || mode === 'REVENUE_ASC') {
+    const yon = mode === 'REVENUE_DESC' ? -1 : 1;
+    const ciro = new Map(list.map(r => {
+      const iptal = String(r.booking?.status || '').toUpperCase() === 'CANCELLED';
+      const e = iptal ? null : economicsOf(r);
+      return [r, e && Number.isFinite(e.netRoomRevenue) ? e.netRoomRevenue : null];
+    }));
+    return list.sort((a, b) => {
+      const x = ciro.get(a), y = ciro.get(b);
+      if (x === null || y === null) return x === y ? giris(a).localeCompare(giris(b)) : (x === null ? 1 : -1);
+      return (x - y) * yon || giris(a).localeCompare(giris(b));
+    });
+  }
+  return list;
+}
+
+function onReservationSortChange() {
+  if (typeof largeTablePageState !== 'undefined') largeTablePageState.bookings = 1;
+  renderManageBookingsTable();
+}
+
+/**
+ * Tahsilatin yonteme gore dagilimi (tek hesap: BookingPaymentEngine.collectionsByMethod).
+ * Tek yontemse yalniz adi, birden fazlaysa "Havale/EFT 3.000 TL · Nakit 1.000 TL".
+ * Odeme yoksa bos metin: hic odeme yokken yontem uydurulmaz.
+ */
+function paymentMethodBreakdownText(engine, payments, from, to, fmt) {
+  if (!engine || typeof engine.collectionsByMethod !== 'function') return '';
+  const d = engine.collectionsByMethod(payments, from, to);
+  if (!d.count) return '';
+  if (d.rows.length === 1) return d.rows[0].label;
+  return d.rows.map(r => `${r.label} ${fmt(r.amount)}`).join(' · ');
+}
+
+function paymentMethodBreakdownHtml(payments, fmt) {
+  const metin = paymentMethodBreakdownText(getBookingPaymentEngine(), payments || [], null, null, fmt);
+  return metin ? `<div class="reservation-sub reservation-payment-methods">${escapeHtml(metin)}</div>` : '';
 }
 
 function renderManageBookingsTable() {
@@ -9104,7 +9283,7 @@ function renderManageBookingsTable() {
       + kpi('Satılan gece', escapeHtml(`${listSummary.soldNights} gece`))
       + kpi('Ciro', escapeHtml(tl(listSummary.netRoomRevenue)), `Brüt ${tl(listSummary.gross)} · komisyon ve indirim sonrası`, 'revenue')
       + kpi('Giderler sonrası kalan (tahmini)', escapeHtml(tl(listSummary.remaining)), `Kesintiler −${tl(listSummary.deductions)}`, 'income')
-      + kpi('Dönemde alınan tahsilat', escapeHtml(collectionTotal == null ? '—' : tl(collectionTotal)), 'Tarih aralığındaki tüm ödemeler', collectionTotal == null ? 'neutral' : 'income')
+      + kpi('Dönemde alınan tahsilat', escapeHtml(collectionTotal == null ? '—' : tl(collectionTotal)), paymentMethodBreakdownText(paymentEngine, appData.bookingPayments || [], reservationListRange.start, reservationListRange.end, tl) || 'Tarih aralığındaki tüm ödemeler', collectionTotal == null ? 'neutral' : 'income')
       // Acik bakiye rezervasyon basina toplanir (bookingCollectionSummary); donem cirosundan
       // donemde alinan odeme cikarilarak HESAPLANMAZ (onceki ay alinan kapora dusmezdi).
       + kpi('Kalan tahsilat', escapeHtml(tl(filteredRows.reduce((t, row) => t + (bookingCollectionSummary(row.booking)?.remaining || 0), 0))), 'Listelenen rezervasyonların açık bakiyesi', 'expense')
@@ -9163,7 +9342,7 @@ function renderManageBookingsTable() {
       <td data-label="Ciro">${e.cancelled ? '—' : `<strong class="fox-text-revenue">${para(e.netRoomRevenue)}</strong>${e.cleaningRevenue > 0 ? `<div class="reservation-sub">+ temizlik geliri ${para(e.cleaningRevenue)}</div>` : ''}`}</td>
       <td data-label="Kesintiler">${kesintiHtml}</td>
       <td data-label="Giderler sonrası kalan">${e.cancelled ? '—' : `<strong class="${e.remaining < 0 ? 'text-negative' : 'text-positive'}">${para(e.remaining)}</strong>`}</td>
-      <td data-label="Tahsil edilen" class="reservation-collected"><strong>${para(tahsilat.paid)}</strong>${fxRow ? `<div class="reservation-sub">${escapeHtml(BookingFx.format(fxRow.collected, fxRow.currency))}</div>` : ''}</td>
+      <td data-label="Tahsil edilen" class="reservation-collected"><strong>${para(tahsilat.paid)}</strong>${paymentMethodBreakdownHtml(tahsilat.payments, para)}${fxRow ? `<div class="reservation-sub">${escapeHtml(BookingFx.format(fxRow.collected, fxRow.currency))}</div>` : ''}</td>
       <td data-label="Kalan tahsilat" class="reservation-outstanding">${tahsilat.cancelled ? '—' : `<strong class="${tahsilat.remaining > 0 ? 'fox-text-expense' : 'text-positive'}">${para(tahsilat.remaining)}</strong>${fxRow ? `<div class="reservation-sub">${escapeHtml(BookingFx.format(fxRow.remaining, fxRow.currency))}</div>` : ''}`}</td>
       <td data-label="Durum">${statusBadge}</td>
     `;
@@ -25476,6 +25655,11 @@ if (typeof module !== 'undefined' && module.exports) {
     confirmCopyPreviousExpenses,
     buildReservationListView,
     computeReservationListSummary,
+    sortReservationListRows,
+    bookingPaymentEditFormHtml,
+    paymentMethodBreakdownText,
+    renderIncomeCollections,
+    bookingCollectionSectionHtml,
     computeReservationRowEconomics,
     channelTakesDeposit,
     syncBookingDepositVisibility,

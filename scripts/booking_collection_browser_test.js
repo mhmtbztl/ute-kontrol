@@ -58,7 +58,7 @@ const num = s => Number(String(s || '').replace(/[^\d,-]/g, '').replace(/\./g, '
       const rowOf = name => page.locator('.reservation-list-row', { hasText: name }).first();
       const rowNums = async name => {
         const r = rowOf(name);
-        return { collected: num(await r.locator('.reservation-collected').innerText()), outstanding: num(await r.locator('.reservation-outstanding').innerText()), text: await r.innerText() };
+        return { collected: num(await r.locator('.reservation-collected > strong').innerText()), outstanding: num(await r.locator('.reservation-outstanding').innerText()), text: await r.innerText() };
       };
       const kpi = async label => page.evaluate(l => {
         const card = [...document.querySelectorAll('#tab-reservations .lex-kpi, #tab-reservations .kpi-card, #tab-reservations [class*=kpi]')].find(c => (c.innerText || '').split('\n')[0].trim() === l);

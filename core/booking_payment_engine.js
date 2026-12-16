@@ -17,5 +17,28 @@
     }, 0);
   }
 
-  return { KIND_LABELS, METHOD_LABELS, kindLabel, methodLabel, totalCollections };
+  // Tahsilatin yonteme gore dagilimi (kullanici 16.12.2026): rezervasyon listesi,
+  // rezervasyon ozeti ve Finans → Gelirler ayni dagilimi buradan okur. Yontemi
+  // girilmemis odeme "Yöntem belirtilmedi" olarak ayri satirdir; tahmin edilmez.
+  // from/to verilirse odeme tarihine (paid_on) gore suzulur. Siralama: tutar azalan.
+  function collectionsByMethod(payments, from, to) {
+    const groups = new Map();
+    let total = 0, count = 0;
+    (payments || []).forEach(item => {
+      const date = String(item.paid_on || '');
+      if (from && date < from) return;
+      if (to && date > to) return;
+      const amount = Number(item.amount) || 0;
+      const key = METHOD_LABELS[item.method] ? item.method : null;
+      const g = groups.get(key) || { method: key, label: key ? METHOD_LABELS[key] : 'Yöntem belirtilmedi', amount: 0, count: 0 };
+      g.amount += amount; g.count += 1;
+      groups.set(key, g);
+      total += amount; count += 1;
+    });
+    const rows = [...groups.values()].map(g => ({ ...g, amount: Math.round(g.amount * 100) / 100 }))
+      .sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label, 'tr'));
+    return { total: Math.round(total * 100) / 100, count, rows };
+  }
+
+  return { KIND_LABELS, METHOD_LABELS, kindLabel, methodLabel, totalCollections, collectionsByMethod };
 });

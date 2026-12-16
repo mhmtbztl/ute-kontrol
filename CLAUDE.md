@@ -290,6 +290,15 @@ istemci bunu fark edip uyarır). phase135, phase133'ün "hep ya hiç" kısıtın
 geçiyordu; canlı süit yakaladı). Etiketler index.html'de "(₺)" kalır (hızlı formla aynı ad), sembolü JS yazar. Ağı `booking_fx_tests`,
 `phase133_booking_fx_live_tests` 13/13 (phase135'ten önce 7. iddia kırmızı), `npm run test:browser:fx` (1280 + 390 px, 35 kontrol).
 
+**Tahsilat düzenleme ve yöntem (kullanıcı 16.12.2026, göç yok).** Ödeme geçmişinde her satır "Değiştir" ile yerinde (panelin "Düzenle"si rezervasyonu açar; ad bilerek farklı)
+güncellenir (`updateBookingPayment`, `booking_payments` UPDATE, RLS `can_write_sales`; silme yine yalnız yönetim). Kapanmış
+aya düşen ödemede yalnız tür/yöntem/not değişir (phase57 `guard_booking_payment` ile aynı kural); dövizli ödemenin TL tutarı
+düzenlenmez. 0 satır dönen güncelleme "kaydedildi" demez. Yönteme göre dağılım tek yerde: `BookingPaymentEngine.collectionsByMethod`
+(yöntemsiz ödeme "Yöntem belirtilmedi", tahmin yok); Rezervasyonlar "Tahsil edilen" hücresi ve tahsilat kartı, Finans → Gelirler
+"Alınan tahsilatlar" (ödeme tarihine göre, mülk süzgeci rezervasyonun mülkü; satış okuyamayan rolde gizli) bunu okur. Rezervasyon
+listesi sıralaması `rezSortSelect` (önerilen · giriş tarihi · ciro; ciro tablodaki dönem payı, iptal sonda). Ağı
+`ui_consistency_tests` TY1–TY12, SR1–SR5.
+
 **Finans hedefleri ve toplu kapanış (kullanıcı 16.12.2026, göç yok).** Finans kartları kayıtlı hedefi kendi satırında yazar
 (ciro, net kâr, gider tavanı, ADR, doluluk + RevPAR; `renderFinanceTargetLines`); hedef yoksa satır gizlidir. Ciro hedefi dönem
 toplamıdır, diğerleri yalnız tek ay seçiliyken. Dönem Durumu'nda "Geçmiş ayları kapat (N)": liste `pendingCloseMonths` =
