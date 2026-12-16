@@ -6,6 +6,11 @@ let bookingCleaningIsManual = false;
 // K-05 tutar girisi: 'NET' (kanal kesintisinden sonra kalan, varsayilan), 'GROSS'
 // (misafirin odedigi) ya da null (eski kayit, belirsiz: tutar donusturulmez).
 let bookingEntryMode = 'NET';
+// Dovizli rezervasyon (phase133): formdaki tutarlar secilen para birimindedir; kayitta
+// kurla TL'ye cevrilir, doviz girdisi input.fx icinde saklanir. Kur tarihi rezervasyonun
+// girildigi gundur; duzenlemede kur degismedikce korunur.
+let bookingFxRateDate = null;
+let bookingFxSavedRate = null;
 const financeEl = id => document.getElementById(id);
 const financeValue = id => financeEl(id)?.value ?? '';
 const financeSet = (id, value) => { if (financeEl(id)) financeEl(id).value = value ?? ''; };
@@ -25,7 +30,15 @@ function bookingTaxRowsHtml() {
 
 function initBookingFinanceForm(booking) {
   if (!financeEl('resTaxEnabled')) return;
-  bookingFinanceDraft = booking?.financialDetails ? JSON.parse(JSON.stringify(booking.financialDetails.input)) : null;
+  const kayitliFx = booking && typeof BookingFx !== 'undefined' ? BookingFx.bookingFxOf(booking) : null;
+  // Dovizli kayit kendi doviz girdisiyle acilir; TL karsiliklari kayitta yeniden hesaplanir.
+  bookingFinanceDraft = kayitliFx && kayitliFx.input ? JSON.parse(JSON.stringify(kayitliFx.input))
+    : booking?.financialDetails ? JSON.parse(JSON.stringify(booking.financialDetails.input)) : null;
+  financeSet('resCurrency', kayitliFx ? kayitliFx.currency : 'TRY');
+  financeSet('resFxRate', kayitliFx ? kayitliFx.rate : '');
+  bookingFxRateDate = kayitliFx ? (kayitliFx.rateDate || null) : null;
+  bookingFxSavedRate = kayitliFx ? Number(kayitliFx.rate) : null;
+  applyBookingCurrencyUi();
   bookingFinanceCommissionMode = bookingFinanceDraft?.commissionMode || (booking ? 'amount' : 'rate');
   bookingCleaningIsManual = !!booking;
   financeEl('resTaxRows').innerHTML = bookingTaxRowsHtml();
@@ -36,12 +49,17 @@ function initBookingFinanceForm(booking) {
   financeSet('resTaxMode', tax.mode || 'inclusive');
   financeSet('resTaxProfile', tax.profile ? 'saved' : '');
   financeSet('resInvoiceDate', bookingFinanceDraft?.invoiceDate);
-  financeSet('resDiscount', booking?.discount || 0);
+  financeSet('resDiscount', kayitliFx && bookingFinanceDraft ? (bookingFinanceDraft.discount || 0) : (booking?.discount || 0));
   if (bookingFinanceDraft) {
     financeSet('resGross', bookingFinanceDraft.amount);
     financeSet('resCleanFee', bookingFinanceDraft.cleanFee);
     financeSet('resCleanCost', booking?.cleanCost ?? bookingFinanceDraft.cleanCost);
     financeSet('resCommissionRate', bookingFinanceDraft.commissionRate);
+    if (kayitliFx) {
+      // Formun geri kalani TL kayittan dolar; dovizli kayitta tutarlar doviz girdisinden gelir.
+      financeSet('resCommission', bookingFinanceDraft.commission);
+      financeSet('resPaymentCommission', Number(bookingFinanceDraft.paymentCommission) > 0 ? bookingFinanceDraft.paymentCommission : '');
+    }
   }
   for (const key of ['vat','accommodation']) {
     const t = tax[key] || {};
@@ -57,7 +75,8 @@ function initBookingFinanceForm(booking) {
   // A posted expense may subsequently have been edited in the expense ledger.
   extras.forEach(e => {
     const posted = (appData.expenses || []).find(x => (x.legacyId || x.legacy_id) === `BF:${booking.id}:${e.id}`);
-    if (posted) { e.amount = posted.amount; e.name = posted.description || e.name; e.posted = true; }
+    // Defterdeki gider TL'dir; dovizli formda kayit kuruyla dovize cevrilip gosterilir.
+    if (posted) { e.amount = kayitliFx ? BookingFx.round2(Number(posted.amount) / Number(kayitliFx.rate)) : posted.amount; e.name = posted.description || e.name; e.posted = true; }
   });
   financeEl('resExtrasEnabled').checked = extras.length > 0;
   financeEl('resExtraRows').innerHTML = extras.map(bookingExtraRowHtml).join('');
@@ -107,6 +126,32 @@ function setBookingEntryAmount(value) {
   financeSet(bookingEntryMode === 'NET' ? 'resNetAmount' : 'resGross', value);
 }
 function handleBookingNetAmountInput() { calculateLivePreview(); }
+
+// Doviz secilince sembolu degisen tutar alanlari; temizlik maliyeti (personel) TL kalir.
+const BOOKING_FX_LABELS = ['resNetAmount', 'resGross', 'resDeposit', 'resCommission', 'resPaymentCommission', 'resCleanFee', 'resDiscount'];
+function bookingFormCurrency() {
+  const cur = String(financeValue('resCurrency') || 'TRY').toUpperCase();
+  return typeof BookingFx !== 'undefined' && BookingFx.isForeign(cur) ? cur : 'TRY';
+}
+/** Para birimi secimi: tutar etiketleri ve kur alani. Temizlik maliyeti (personel) TL kalir. */
+function applyBookingCurrencyUi() {
+  const cur = bookingFormCurrency();
+  const yabanci = cur !== 'TRY';
+  const sembol = typeof BookingFx !== 'undefined' ? BookingFx.SYMBOLS[cur] : '₺';
+  // Etiketler index.html'de "(₺)" ile durur (hizli formla ayni ad); secili sembol yazilir.
+  BOOKING_FX_LABELS.forEach(id => {
+    const label = document.querySelector ? document.querySelector(`#bookingModal label[for="${id}"]`) : null;
+    if (label) label.textContent = label.textContent.replace(/\((₺|€|\$|£)\)/, `(${sembol})`);
+  });
+  document.querySelectorAll('#bookingModal .res-cur-code').forEach(el => { el.textContent = cur; });
+  if (financeEl('resFxRateGroup')) financeEl('resFxRateGroup').hidden = !yabanci;
+  if (financeEl('resFxRate')) financeEl('resFxRate').required = yabanci;
+  if (!yabanci && financeEl('resFxNote')) { financeEl('resFxNote').hidden = true; financeText('resFxNote', ''); }
+}
+function handleBookingCurrencyChange() {
+  applyBookingCurrencyUi();
+  calculateLivePreview();
+}
 
 function fillBookingTaxProfileOptions() {
   const profiles = appData.tenantSettings?.booking_tax_profiles || [];
@@ -218,7 +263,7 @@ function readExtendedBookingEconomics() {
   const extras = financeEl('resExtrasEnabled').checked ? Array.from(financeEl('resExtraRows').children).map(row => ({
     id: row.dataset.extraId, name: row.querySelector('.finance-extra-name').value.trim(), amount: row.querySelector('.finance-extra-amount').value
   })) : [];
-  const input = { amount: financeValue('resGross') || 0, cleanFee: financeValue('resCleanFee') || 0, discount: financeValue('resDiscount') || 0,
+  let input = { amount: financeValue('resGross') || 0, cleanFee: financeValue('resCleanFee') || 0, discount: financeValue('resDiscount') || 0,
     commission: financeValue('resCommission') || 0, paymentCommission: financeValue('resPaymentCommission') || 0,
     cleanCost: financeValue('resCleanCost') || null, checkIn: financeValue('resCheckIn'), checkOut: financeValue('resCheckOut'), invoiceDate: financeValue('resInvoiceDate'),
     nights: calculateNightsBetween(financeValue('resCheckIn'),financeValue('resCheckOut')), tax, extras,
@@ -263,6 +308,19 @@ function readExtendedBookingEconomics() {
     }
     financeSet('resNetAmount', money(result.gross - result.commission));
   }
+  const cur = bookingFormCurrency();
+  if (cur !== 'TRY') {
+    // Doviz girdisi TL'ye cevrilir; defter, onizleme ve sunucu hesabi TL girdiden yapilir.
+    const rate = BookingFx.parseRate(financeValue('resFxRate'));
+    if (rate === null) throw new Error(`Kuru yazın: 1 ${cur} kaç TL? (0'dan büyük bir sayı)`);
+    const dovizGirdi = JSON.parse(JSON.stringify(input));
+    delete dovizGirdi.fx;
+    const tahsilEdilecek = money(result.gross - result.commission);
+    const kurDegisti = bookingFxSavedRate === null || Math.abs(bookingFxSavedRate - rate) > 1e-9;
+    input = BookingFx.scaleFinanceInput(input, rate);
+    input.fx = { currency: cur, rate, rateDate: (!kurDegisti && bookingFxRateDate) || getTodayStr(), due: tahsilEdilecek, input: dovizGirdi };
+    result = BookingFinance.calculate(input);
+  }
   return { ...result, gross: result.gross+Number(input.discount), cleanFee: result.cleaningRevenue+result.cleaningTax,
     cleanCost: result.cleanCost, paymentComm: result.paymentCommission, otaComm: result.commission, nights: input.nights,
     netAfterCommission: result.afterCommission, netToUs: result.remaining, roomRevenue: result.netRoomRevenue,
@@ -286,6 +344,11 @@ function renderBookingFinancePreview() {
   }
   try {
     const e = readExtendedBookingEconomics(), r = e.financeResult;
+    const fx = e.financeInput.fx;
+    if (financeEl('resFxNote')) {
+      financeEl('resFxNote').hidden = !fx;
+      financeText('resFxNote', fx ? `Kayda TL olarak geçer: brüt ${BookingFx.format(BookingFx.toTl(fx.input.amount, fx.rate), 'TRY')} (${BookingFx.format(fx.input.amount, fx.currency)} × ${BookingFx.formatRate(fx.rate)}). Ciro ve raporlar TL'dir; aşağıdaki özet TL karşılığıdır.` : '');
+    }
     // K-05: ADR tabani OTA komisyonu dusulmus net oda geliridir (defterle ayni).
     const netOda = BookingFinance.money(r.netRoomRevenue - r.commission);
     const cash = n => n === null ? '—' : Number(n).toLocaleString('tr-TR',{style:'currency',currency:'TRY'});

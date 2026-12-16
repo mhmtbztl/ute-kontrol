@@ -17,7 +17,7 @@
   <meta http-equiv="Expires" content="0">
   <!-- Gece/Gunduz: tema stil sayfasindan once secilir (yanip sonme olmaz); yazi tipi sistemindir -->
   <script src="core/theme.js?v=81e24fd9"></script>
-  <link rel="stylesheet" href="style.css?v=c1d68d99">
+  <link rel="stylesheet" href="style.css?v=b8642d4f">
   <link rel="stylesheet" href="analytics.css?v=336d108b">
   <script src="supabase.umd.js?v=3810661a"></script>
   <script src="core/xlsx_import_worker.js?v=b0939d47"></script>
@@ -2457,6 +2457,23 @@
             </select>
           </div>
           <div class="form-group booking-amount-group">
+            <!-- Dovizli rezervasyon (phase133): defter TL kalir; tutarlar secilen para biriminde girilir, kurla TL'ye cevrilir. -->
+            <div class="booking-currency-row">
+              <div class="booking-currency-field">
+                <label for="resCurrency">Para birimi</label>
+                <select id="resCurrency" data-onchange="handleBookingCurrencyChange()">
+                  <option value="TRY">TL ₺</option>
+                  <option value="EUR">Euro €</option>
+                  <option value="USD">Dolar $</option>
+                  <option value="GBP">Sterlin £</option>
+                </select>
+              </div>
+              <div class="booking-currency-field" id="resFxRateGroup" hidden>
+                <label for="resFxRate">Kur: 1 <span class="res-cur-code">EUR</span> = kaç TL</label>
+                <input type="text" id="resFxRate" inputmode="decimal" autocomplete="off" maxlength="12" placeholder="Örn: 36,85" data-oninput="calculateLivePreview()">
+              </div>
+            </div>
+            <small id="resFxNote" class="field-note" role="status" hidden></small>
             <div class="lex-chips booking-entry-mode" role="group" aria-label="Tutar türü">
               <button type="button" class="lex-tab is-selected" data-entry-mode="NET" aria-pressed="true" data-onclick="setBookingEntryMode('NET')">Net</button>
               <button type="button" class="lex-tab" data-entry-mode="GROSS" aria-pressed="false" data-onclick="setBookingEntryMode('GROSS')">Brüt</button>
@@ -3677,9 +3694,10 @@
   <script src="core/mobile_shell.js?v=8979ea0a"></script>
   <script src="core/notification_feed.js?v=941306f6"></script>
   <script src="core/command_search.js?v=1b9dbcc9"></script>
-  <script src="core/action_dispatch.js?v=a96168e2"></script>
+  <script src="core/action_dispatch.js?v=5f2806ae"></script>
   <script src="core/booking_finance.js?v=08717440"></script>
-  <script src="core/booking_finance_ui.js?v=9645bf0a"></script>
+  <script src="core/booking_fx.js?v=dc7ea127"></script>
+  <script src="core/booking_finance_ui.js?v=07f5d5b2"></script>
   <script src="core/permission_matrix.js?v=e3a3cef2"></script>
   <script src="core/tenant_backup_export.js?v=7e165d00"></script>
   <script src="core/ui_dialog.js?v=ba104c37"></script>
@@ -3687,7 +3705,7 @@
   <script src="core/lex_ui.js?v=d7b70a28"></script>
   <script src="core/color_picker.js?v=8457ca4c"></script>
   <script src="core/task_page.js?v=83a423dc"></script>
-  <script src="app.js?v=c24abdea"></script>
+  <script src="app.js?v=330005ae"></script>
   <script src="core/property_analysis_context_ui.js?v=cac26629"></script>
   <script src="core/marketing_ui.js?v=18887ae8"></script>
 </body>

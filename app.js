@@ -8631,7 +8631,20 @@ async function saveBookingPayment(bookingId) {
     return false;
   }
   const ozet = bookingCollectionSummary(booking);
-  if (ozet && ozet.remaining !== null && roundMoney(amount) > ozet.remaining) {
+  // Dovizli rezervasyon: tutar dovizdir, kur odeme gunundur (varsayilan rezervasyon kuru).
+  const fx = ozet && ozet.fx;
+  let fxRate = null;
+  if (fx) {
+    fxRate = BookingFx.parseRate(document.getElementById('bookingPaymentFxRate')?.value);
+    if (fxRate === null) {
+      if (typeof showToast === 'function') showToast(`⚠️ Ödeme günü kurunu yazın: 1 ${fx.currency} kaç TL?`, 'error');
+      return false;
+    }
+    if (fx.remaining !== null && roundMoney(amount) > fx.remaining) {
+      const evet = await uiAskConfirm({ title: 'Kalan tahsilattan fazla', message: `Girilen ${BookingFx.format(amount, fx.currency)}, kalan tahsilattan (${BookingFx.format(fx.remaining, fx.currency)}) fazla. Yine de kaydedilsin mi?`, okText: 'Kaydet' });
+      if (!evet) return false;
+    }
+  } else if (ozet && ozet.remaining !== null && roundMoney(amount) > ozet.remaining) {
     const evet = await uiAskConfirm({ title: 'Kalan tahsilattan fazla', message: `Girilen ${amount.toLocaleString('tr-TR')} ₺, kalan tahsilattan (${ozet.remaining.toLocaleString('tr-TR')} ₺) fazla. Yine de kaydedilsin mi?`, okText: 'Kaydet' });
     if (!evet) return false;
   }
@@ -8645,14 +8658,16 @@ async function saveBookingPayment(bookingId) {
   if (btn) btn.disabled = true;
   try {
     requireCloudForWrite('Rezervasyon ödemesi', getActiveTenantId());
-    const row = { id: paymentId, tenant_id: getActiveTenantId(), booking_id: bookingId, paid_on: paidOn, amount, kind, method, note };
+    const row = fx
+      ? { id: paymentId, tenant_id: getActiveTenantId(), booking_id: bookingId, paid_on: paidOn, amount: BookingFx.toTl(amount, fxRate), currency: fx.currency, original_amount: roundMoney(amount), fx_rate: fxRate, kind, method, note }
+      : { id: paymentId, tenant_id: getActiveTenantId(), booking_id: bookingId, paid_on: paidOn, amount, kind, method, note };
     const { error } = await supabaseClient.from('booking_payments').insert(row);
     if (error && error.code !== '23505') throw error;
     await refreshAfterBookingPayment(bookingId, row);
     if (typeof showToast === 'function') showToast('✅ Ödeme kaydedildi. Ciro değişmedi.', 'success');
     return true;
   } catch (error) {
-    if (typeof showToast === 'function') showToast('⚠️ Ödeme kaydedilemedi: ' + getFriendlyAuthErrorMessage(error), 'error');
+    if (typeof showToast === 'function') showToast('⚠️ Ödeme kaydedilemedi: ' + (fx && isMissingSchemaError(error) ? 'dövizli tahsilat için veritabanı güncellemesi (phase133) henüz uygulanmadı.' : getFriendlyAuthErrorMessage(error)), 'error');
     return false;
   } finally {
     bookingPaymentSaving = false;
@@ -8781,6 +8796,17 @@ function bookingCollectionSummary(booking) {
   const cancelled = String(booking.status || '').toUpperCase() === 'CANCELLED';
   const due = cancelled ? null
     : roundMoney((Number(booking.gross) || 0) - (Number(booking.discount) || 0) - (Number(booking.otaComm) || 0));
+  // Dovizli rezervasyon (phase133): kalan DOVIZ uzerinden hesaplanir; TL kalan bugunku
+  // kurla degil rezervasyon kuruyla gosterilir. Kur farki ayri satirdir, ciroya girmez.
+  const fxInfo = typeof BookingFx !== 'undefined' ? BookingFx.bookingFxOf(booking) : null;
+  if (fxInfo) {
+    const fx = BookingFx.collection(fxInfo, payments, cancelled);
+    return {
+      netRevenue: due, due, paid, cancelled, payments, fx,
+      remaining: fx.remainingTl,
+      overpaid: fx.overpaid > 0 ? BookingFx.toTl(fx.overpaid, fx.rate) : 0
+    };
+  }
   return {
     netRevenue: due,
     due,
@@ -8805,7 +8831,15 @@ function bookingCollectionSectionHtml(booking) {
   const money = value => value == null ? '—' : `${Number(value).toLocaleString('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} ₺`;
   const yazabilir = canWriteSalesRole(activeTenant?.role);
   const tile = (label, value, sub = '', fox = 'info') => `<div class="lex-kpi fox-card fox-card--${fox}"><dt>${escapeHtml(label)}</dt><dd class="lex-kpi__value">${escapeHtml(value)}</dd>${sub ? `<dd class="lex-kpi__sub">${escapeHtml(sub)}</dd>` : ''}</div>`;
-  const ozet = `<dl class="lex-kpis lex-kpis--fox booking-collection-summary">`
+  const fx = c.fx || null;
+  const fxMoney = v => BookingFx.format(v, fx.currency);
+  const ozet = fx ? `<dl class="lex-kpis lex-kpis--fox booking-collection-summary">`
+    + tile('Net rezervasyon geliri', c.cancelled ? '— (iptal)' : fxMoney(fx.due), `≈ ${money(c.netRevenue)} · kur ${BookingFx.formatRate(fx.rate)} · OTA komisyonu düşülmüş`, 'revenue')
+    + tile('Tahsil edilen', fxMoney(fx.collected), `${money(fx.collectedTl)} · ${c.payments.length} ödeme kaydı`, 'income')
+    + tile('Kalan tahsilat', c.cancelled ? '—' : fxMoney(fx.remaining), fx.overpaid > 0 ? `${fxMoney(fx.overpaid)} fazla tahsil edildi` : (c.cancelled ? '' : `≈ ${money(fx.remainingTl)} (rezervasyon kuruyla)`), fx.remaining > 0 ? 'expense' : 'income')
+    + '</dl>'
+    + `<p class="sub-text booking-fx-note">Döviz rezervasyonu: ${escapeHtml(fx.currency)}, kur ${escapeHtml(BookingFx.formatRate(fx.rate))}. Ciro ve raporlar TL karşılığını kullanır. ${fx.fxDiff !== 0 ? `<strong class="${fx.fxDiff > 0 ? 'fox-text-income' : 'fox-text-expense'}">Kur farkı: ${fx.fxDiff > 0 ? '+' : ''}${escapeHtml(money(fx.fxDiff))}</strong> (ödemelerin TL'si ile rezervasyon kurundaki karşılığı arasındaki fark; ciroya girmez).` : 'Kur farkı yok.'}</p>`
+    : `<dl class="lex-kpis lex-kpis--fox booking-collection-summary">`
     + tile('Net rezervasyon geliri', c.cancelled ? '— (iptal)' : money(c.netRevenue), 'Tahsil edilecek toplam · OTA komisyonu düşülmüş', 'revenue')
     + tile('Tahsil edilen', money(c.paid), `${c.payments.length} ödeme kaydı`, 'income')
     + tile('Kalan tahsilat', c.cancelled ? '—' : money(c.remaining), c.overpaid > 0 ? `${money(c.overpaid)} fazla tahsil edildi` : '', c.remaining > 0 ? 'expense' : 'income')
@@ -8832,7 +8866,7 @@ function bookingCollectionSectionHtml(booking) {
   const gecmis = c.payments.length ? c.payments.map(payment => {
     const deleteButton = silebilir
       ? `<button type="button" class="btn btn-danger btn-sm" data-onclick="deleteBookingPayment(decodeURIComponent('${encodeActionArg(payment.id)}'), decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Sil</button>` : '';
-    return `<div class="booking-payment-row"><div><strong>${escapeHtml(paymentEngine?.kindLabel(payment.kind) || payment.kind || '—')}</strong><span>${escapeHtml(formatTrDate(payment.paid_on))} · ${escapeHtml(paymentEngine?.methodLabel(payment.method) || payment.method || '—')}</span>${payment.note ? `<span>${escapeHtml(payment.note)}</span>` : ''}</div><strong>${money(payment.amount)}</strong>${deleteButton}</div>`;
+    return `<div class="booking-payment-row"><div><strong>${escapeHtml(paymentEngine?.kindLabel(payment.kind) || payment.kind || '—')}</strong><span>${escapeHtml(formatTrDate(payment.paid_on))} · ${escapeHtml(paymentEngine?.methodLabel(payment.method) || payment.method || '—')}</span>${payment.note ? `<span>${escapeHtml(payment.note)}</span>` : ''}</div><strong>${payment.currency && Number(payment.original_amount) > 0 ? `${escapeHtml(BookingFx.format(payment.original_amount, payment.currency))} <span class="sub-text">${escapeHtml(money(payment.amount))} · kur ${escapeHtml(BookingFx.formatRate(payment.fx_rate))}</span>` : money(payment.amount)}</strong>${deleteButton}</div>`;
   }).join('') : '<div class="empty-state">Henüz ödeme kaydı yok.</div>';
 
   // Kapora kanal ayarina baglidir (M54): OTA'da platform tahsil eder, kapora
@@ -8848,8 +8882,9 @@ function bookingCollectionSectionHtml(booking) {
   const tahsilatFormu = yazabilir && !c.cancelled ? `<button type="button" class="btn btn-primary booking-payment-open" data-onclick="toggleBookingPaymentForm(true)">Tahsilat ekle</button>
     <div id="bookingPaymentForm" class="booking-payment-form" hidden>
       <label class="booking-payment-field">Tür<select id="bookingPaymentKind" class="form-control">${kindOptions}</select></label>
-      <label class="booking-payment-field">Tutar (₺)<input id="bookingPaymentAmount" class="form-control" type="number" min="0.01" step="0.01" inputmode="decimal"></label>
-      <button type="button" class="lex-link-inline booking-payment-fill" data-onclick="fillBookingPaymentRemaining(decodeURIComponent('${encodeActionArg(String(booking.id))}'))"${c.remaining > 0 ? '' : ' disabled'}>Kalanın tamamını al (${escapeHtml(money(c.remaining))})</button>
+      ${(h => fx ? h.replace('(₺)', `(${BookingFx.SYMBOLS[fx.currency]})`) : h)('<label class="booking-payment-field">Tutar (₺)<input id="bookingPaymentAmount" class="form-control" type="number" min="0.01" step="0.01" inputmode="decimal"></label>')}
+      ${fx ? `<label class="booking-payment-field">Ödeme günü kuru (1 ${escapeHtml(fx.currency)} = ? TL)<input id="bookingPaymentFxRate" class="form-control" inputmode="decimal" value="${escapeHtml(String(fx.rate))}"></label>` : ''}
+      <button type="button" class="lex-link-inline booking-payment-fill" data-onclick="fillBookingPaymentRemaining(decodeURIComponent('${encodeActionArg(String(booking.id))}'))"${c.remaining > 0 ? '' : ' disabled'}>Kalanın tamamını al (${escapeHtml(fx ? fxMoney(fx.remaining) : money(c.remaining))})</button>
       <label class="booking-payment-field">Ödeme tarihi<input id="bookingPaymentDate" class="form-control" type="date" value="${escapeHtml(getTodayStr())}"></label>
       <label class="booking-payment-field">Yöntem<select id="bookingPaymentMethod" class="form-control">${methodOptions}</select></label>
       <label class="booking-payment-field booking-payment-note">Not (isteğe bağlı)<input id="bookingPaymentNote" class="form-control" maxlength="1000"></label>
@@ -8881,7 +8916,7 @@ function fillBookingPaymentRemaining(bookingId) {
   const c = bookingCollectionSummary(booking);
   if (!c || !(c.remaining > 0)) return false;
   const amount = document.getElementById('bookingPaymentAmount');
-  if (amount) amount.value = String(c.remaining);
+  if (amount) amount.value = String(c.fx ? c.fx.remaining : c.remaining);
   const kind = document.getElementById('bookingPaymentKind');
   if (kind) kind.value = 'BALANCE';
   return true;
@@ -9102,6 +9137,9 @@ function renderManageBookingsTable() {
         : e.cleaning.inRange ? `Temizlik −${para(e.cleaning.amount)} (${e.cleaning.done ? 'yapıldı' : 'planlı'})`
         : `Temizlik ${para(e.cleaning.amount)} → ${formatTrDate(e.cleaning.date)} döneminde`
     ].filter(Boolean);
+    // Dovizli rezervasyon: doviz tutari ve kuru TL tutarin altinda yazilir (ciro TL'dir).
+    const fxRow = tahsilat.fx;
+    const fxNotu = fxRow && !e.cancelled ? `<div class="reservation-sub reservation-fx">${escapeHtml(BookingFx.format(fxRow.due, fxRow.currency))} · kur ${escapeHtml(BookingFx.formatRate(fxRow.rate))}</div>` : '';
     const kesintiHtml = kesintiler.length ? kesintiler.map(k => `<div class="reservation-sub${k.includes('−') ? ' fox-text-expense' : ''}">${escapeHtml(k)}</div>`).join('') : '—';
     const statusBadge = reservationStatusBadge(b.status);
     const markerHtml = [
@@ -9121,12 +9159,12 @@ function renderManageBookingsTable() {
       <td data-label="Misafir">${escapeHtml(b.guest || 'Belirtilmedi')}${isBulkSummaryBooking(b) ? ' <span class="badge badge-slate" style="font-size:11px;">Aylık özet</span>' : ''}</td>
       <td data-label="Kanal"><span class="badge ${b.channel === 'AIRBNB' ? 'badge-rose' : (b.channel === 'BOOKING' ? 'badge-blue' : 'badge-emerald')}">${escapeHtml(getChannelDisplayName(b.channel))}</span></td>
       <td data-label="Tarihler">${formatTrDate(b.checkIn)} – ${formatTrDate(b.checkOut)}</td>
-      <td data-label="Brüt">${e.cancelled ? `<span class="reservation-sub">${para(e.fullGross)} · iptal, hesaba girmez</span>` : `<strong>${para(e.gross)}</strong>${payNotu}`}</td>
+      <td data-label="Brüt">${e.cancelled ? `<span class="reservation-sub">${para(e.fullGross)} · iptal, hesaba girmez</span>` : `<strong>${para(e.gross)}</strong>${payNotu}${fxNotu}`}</td>
       <td data-label="Ciro">${e.cancelled ? '—' : `<strong class="fox-text-revenue">${para(e.netRoomRevenue)}</strong>${e.cleaningRevenue > 0 ? `<div class="reservation-sub">+ temizlik geliri ${para(e.cleaningRevenue)}</div>` : ''}`}</td>
       <td data-label="Kesintiler">${kesintiHtml}</td>
       <td data-label="Giderler sonrası kalan">${e.cancelled ? '—' : `<strong class="${e.remaining < 0 ? 'text-negative' : 'text-positive'}">${para(e.remaining)}</strong>`}</td>
-      <td data-label="Tahsil edilen" class="reservation-collected"><strong>${para(tahsilat.paid)}</strong></td>
-      <td data-label="Kalan tahsilat" class="reservation-outstanding">${tahsilat.cancelled ? '—' : `<strong class="${tahsilat.remaining > 0 ? 'fox-text-expense' : 'text-positive'}">${para(tahsilat.remaining)}</strong>`}</td>
+      <td data-label="Tahsil edilen" class="reservation-collected"><strong>${para(tahsilat.paid)}</strong>${fxRow ? `<div class="reservation-sub">${escapeHtml(BookingFx.format(fxRow.collected, fxRow.currency))}</div>` : ''}</td>
+      <td data-label="Kalan tahsilat" class="reservation-outstanding">${tahsilat.cancelled ? '—' : `<strong class="${tahsilat.remaining > 0 ? 'fox-text-expense' : 'text-positive'}">${para(tahsilat.remaining)}</strong>${fxRow ? `<div class="reservation-sub">${escapeHtml(BookingFx.format(fxRow.remaining, fxRow.currency))}</div>` : ''}`}</td>
       <td data-label="Durum">${statusBadge}</td>
     `;
     tbody.appendChild(tr);
@@ -9902,9 +9940,10 @@ async function recordBookingDeposit(bookingId, amountOrPayment, method, note) {
     tenant_id: getActiveTenantId(), booking_id: bookingId, paid_on: p.paid_on || getTodayStr(),
     amount, kind: p.kind || 'DEPOSIT', method: p.method || null, note: p.note || null
   };
+  if (p.currency) Object.assign(row, { currency: p.currency, original_amount: p.original_amount, fx_rate: p.fx_rate });
   if (p.id) row.id = p.id; // tekrar deneme anahtari: ikinci yazma 23505 ile "zaten var" olur
   const { error } = await supabaseClient.from('booking_payments').insert(row);
-  if (error && !(p.id && error.code === '23505')) return `\n⚠️ Tahsilat kaydedilemedi (${getFriendlyAuthErrorMessage(error)}). Rezervasyon ayrıntısındaki Tahsilat ekle'den elle ekleyin.`;
+  if (error && !(p.id && error.code === '23505')) return `\n⚠️ Tahsilat kaydedilemedi (${p.currency && isMissingSchemaError(error) ? 'dövizli tahsilat için phase133 uygulanmadı' : getFriendlyAuthErrorMessage(error)}). Rezervasyon ayrıntısındaki Tahsilat ekle'den elle ekleyin.`;
   try { if (typeof refreshBookingPaymentData === 'function') await refreshBookingPaymentData(bookingId); } catch (_) { /* ekran yenilemesi ikincil */ }
   // Eski kapora yolu (WhatsApp) sonucu kullaniciya yazar; formun ilk tahsilati sessizdir.
   return typeof amountOrPayment === 'object' ? '' : `\n💰 Kapora ₺${amount.toLocaleString('tr-TR')} ödeme takibine işlendi.`;
@@ -9996,14 +10035,17 @@ async function saveBooking(e) {
     if (odemeAlindi) {
       const tutar = readBookingDepositInput('resDeposit');
       if (tutar === null || !(tutar > 0)) throw bookingFieldError('resDeposit', 'Tahsil edilen tutarı yazın ya da "Ödeme aldım" seçimini kaldırın.');
-      const due = roundMoney(gross - (Number(economics.financeInput ? economics.financeInput.discount : economics.discount) || 0) - otaComm);
-      if (roundMoney(tutar) > due) throw bookingFieldError('resDeposit', `Tahsil edilen tutar, tahsil edilecek toplamdan (${due.toLocaleString('tr-TR')} ₺) büyük olamaz.`);
+      // Dovizli rezervasyonda tahsilat dovizle girilir; TL karsiligi rezervasyon kuruyla yazilir.
+      const fx = economics.financeInput && economics.financeInput.fx;
+      const due = fx ? roundMoney(fx.due) : roundMoney(gross - (Number(economics.financeInput ? economics.financeInput.discount : economics.discount) || 0) - otaComm);
+      if (roundMoney(tutar) > due) throw bookingFieldError('resDeposit', `Tahsil edilen tutar, tahsil edilecek toplamdan (${fx ? BookingFx.format(due, fx.currency) : due.toLocaleString('tr-TR') + ' ₺'}) büyük olamaz.`);
       const paidOn = document.getElementById('resDepositDate')?.value || '';
       if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) throw bookingFieldError('resDepositDate', 'Ödeme tarihini seçin.');
       if (!bookingFormPaymentId) bookingFormPaymentId = newClientUuid();
       const tamami = roundMoney(tutar) >= due;
       initialPayment = {
-        id: bookingFormPaymentId, amount: roundMoney(tutar), paid_on: paidOn,
+        id: bookingFormPaymentId, amount: fx ? BookingFx.toTl(tutar, fx.rate) : roundMoney(tutar), paid_on: paidOn,
+        ...(fx ? { currency: fx.currency, original_amount: roundMoney(tutar), fx_rate: fx.rate } : {}),
         kind: tamami ? 'BALANCE' : (channelTakesDeposit(channel) ? 'DEPOSIT' : 'INTERIM'),
         method: document.getElementById('resDepositMethod')?.value || null,
         note: (document.getElementById('resDepositNote')?.value || '').trim() || null
@@ -10052,6 +10094,11 @@ async function saveBooking(e) {
     // phase131 yokken tahsilat ayni kimlikle ikinci adimda yazilir (tekrar denemede cift kayit olmaz).
     if (initialPayment && !savedBooking.initialPaymentRecorded) ekUyari += await recordBookingDeposit(savedBooking.id, initialPayment);
     else if (initialPayment) { try { await refreshBookingPaymentData(savedBooking.id); } catch (_) { /* ekran yenilemesi ikincil */ } }
+    if (initialPayment && initialPayment.currency) {
+      // phase133 yokken sunucu doviz alanlarini yazmaz; TL tutar dogrudur, doviz kaybolur.
+      const yazilan = (appData.bookingPayments || []).find(p => String(p.id) === String(initialPayment.id));
+      if (yazilan && !yazilan.currency) ekUyari += '\n⚠️ Tahsilat TL karşılığıyla kaydedildi; döviz bilgisi yazılamadı (veritabanı güncellemesi phase133 uygulanmadı).';
+    }
     ekUyari += await saveBookingInvoiceFromForm(savedBooking, invoiceStatus, editId);
     if (typeof renderAll === 'function') renderAll();
 
@@ -14810,6 +14857,17 @@ function renderTapeChart() {
 function tapeBookingLines(booking) {
   const c = bookingCollectionSummary(booking);
   const tl = v => v == null ? '—' : `${Number(v).toLocaleString('tr-TR', { maximumFractionDigits: 2 })} ₺`;
+  const fx = c.fx;
+  if (fx) {
+    // Dovizli: doviz tutari once, TL karsiligi yaninda (rezervasyon kuruyla).
+    const d = (v, t) => v == null ? '—' : `${BookingFx.format(v, fx.currency)} (${tl(t)})`;
+    return [
+      ['Net rezervasyon geliri', c.cancelled ? '— (iptal)' : d(fx.due, c.netRevenue)],
+      ['Tahsil edilen', d(fx.collected, fx.collectedTl)],
+      ['Kalan tahsilat', c.cancelled ? '—' : d(fx.remaining, fx.remainingTl)],
+      ['Kur', `1 ${fx.currency} = ${BookingFx.formatRate(fx.rate)} TL`]
+    ];
+  }
   return [
     ['Net rezervasyon geliri', c.cancelled ? '— (iptal)' : tl(c.netRevenue)],
     ['Tahsil edilen', tl(c.paid)],

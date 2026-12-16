@@ -277,6 +277,19 @@ eskiden form panelin arkasında kalıyordu); takvim kutusu ve liste satırı pan
 **phase131 test projesine ve 16 Aralık 2026'da kullanıcı tarafından üretime uygulandı; üretimde doğrulandı** (`production:readiness` BAŞARILI, `schema_migrations` 131). Ağı `phase131_booking_collection_live_tests` 17/17,
 `npm run test:browser:collection` (1280 + 390 px, 72 kontrol).
 
+**Dövizli rezervasyon, Aşama 1 (kullanıcı 16.12.2026, phase133 + phase135).** Defter **TL kalır**: rezervasyonun TL tutarları
+bugünkü alanlardadır (ciro, kâr, hedef, ay kapanışı, Analiz değişmez). Formda para birimi (TRY/EUR/USD/GBP) ve kur seçilir; kur
+**uydurulmaz** (boşsa kayıt durur, otomatik TCMB kuru Aşama 2). Kayıtta form girdisi kurla TL'ye çevrilir (`BookingFx.scaleFinanceInput`;
+temizlik maliyeti TL girilir, çevrilmez), döviz girdisi `financial_details.input.fx` = `{currency, rate, rateDate, due, input}` içinde
+durur — `bookings`'e sütun yok. Kur tarihi giriş günüdür, düzenlemede kur değişmedikçe korunur. Tahsilat: `booking_payments`
+`currency`/`original_amount`/`fx_rate` (üçü ya hep ya hiç; `amount` = round(döviz × kur, 2) TL). **Kalan döviz üzerinden** hesaplanır
+(`BookingFx.collection`; kur oynadı diye misafir sahte borçlu görünmez); TL kalan rezervasyon kuruyla; ödeme kuru ile rezervasyon kuru
+arasındaki fark "Kur farkı" diye ayrı satırdır, **ciroya girmez** (dönem toplamı Finans'ta Aşama 3). phase133 `save_booking_finance_with_payment`'ı
+döviz alanlarını da yazacak şekilde yeniden tanımlar; **sıra: önce göç, sonra kod** (eski RPC ilk tahsilatın dövizini sessizce düşürür;
+istemci bunu fark edip uyarır). phase135, phase133'ün "hep ya hiç" kısıtındaki NULL tuzağını kapatır (§7: `fx_rate > 0` NULL iken CHECK
+geçiyordu; canlı süit yakaladı). Etiketler index.html'de "(₺)" kalır (hızlı formla aynı ad), sembolü JS yazar. Ağı `booking_fx_tests`,
+`phase133_booking_fx_live_tests` 13/13 (phase135'ten önce 7. iddia kırmızı), `npm run test:browser:fx` (1280 + 390 px, 35 kontrol).
+
 **Finans hedefleri ve toplu kapanış (kullanıcı 16.12.2026, göç yok).** Finans kartları kayıtlı hedefi kendi satırında yazar
 (ciro, net kâr, gider tavanı, ADR, doluluk + RevPAR; `renderFinanceTargetLines`); hedef yoksa satır gizlidir. Ciro hedefi dönem
 toplamıdır, diğerleri yalnız tek ay seçiliyken. Dönem Durumu'nda "Geçmiş ayları kapat (N)": liste `pendingCloseMonths` =
@@ -482,7 +495,7 @@ finans okuyabilen rolde (hedefler başka role yüklenmez); 0 girilmiş doluluk/A
 RevPAR hedefi "girilmemiş"tir. Sekme `canReadSalesRole`, `staff` görmez. Ekran
 `innerHTML` kullanmaz (güvenlik sınırı `<svg>`'yi siler); grafik paleti koyu
 yüzeyde renk körlüğü doğrulamasından geçti, halka en fazla 3 renk + "Diğer".
-İki modül açılışta yüklenmez (açılış JS bütçesi 2,2 MiB, L-163): Analiz ya da
+İki modül açılışta yüklenmez (açılış JS bütçesi 2,22 MiB — 16.12.2026 dövizle 2,2'den yükseltildi, L-163): Analiz ya da
 fiyat ekranı ilk çizildiğinde `loadAnalyticsModules` önce motoru, sonra arayüzü
 ister; fiyat ekranının gidişat şeridi (`buildPaceFor`) gelene kadar boş kalır.
 Göç gerekmedi. Ağı `booking_analytics_tests`, `analytics_ui_tests`,
