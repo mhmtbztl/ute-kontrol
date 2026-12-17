@@ -6255,19 +6255,68 @@ function renderIncomeCollections(tl) {
   const bolum = document.getElementById('incomeCollectionsSection');
   if (!bolum) return;
   const engine = getBookingPaymentEngine();
-  if (!engine || !canReadSalesRole(activeTenant?.role)) { bolum.hidden = true; return; }
+  if (!engine || !canReadSalesRole(activeTenant?.role)) {
+    bolum.hidden = true;
+    const fxBolum = document.getElementById('incomeFxSection');
+    if (fxBolum) fxBolum.hidden = true;
+    return;
+  }
   bolum.hidden = false;
   const aralik = currentFilter.period === 'ALL' ? null : getFilterDateRange();
   const villaOf = new Map((appData.bookings || []).map(b => [String(b.id), b.villa]));
   const odemeler = (appData.bookingPayments || []).filter(p =>
     currentFilter.villa === 'ALL' || villaOf.get(String(p.booking_id)) === currentFilter.villa);
   const d = engine.collectionsByMethod(odemeler, aralik?.start || null, aralik?.end || null);
+  renderIncomeFxDiff(tl, odemeler, aralik);
   setEl('incomeCollectionsNote', d.count
     ? `Seçili dönemde ödeme tarihine göre ${d.count} ödeme, toplam ${tl(d.total)}. Tahsilat nakit hareketidir; ciroyu ve kârı değiştirmez.`
     : 'Seçili dönemde ödeme kaydı yok. Tahsilat rezervasyon ayrıntısındaki "Tahsilat ekle" ile girilir.');
   const kutu = document.getElementById('incomeCollectionsByMethod');
   if (!kutu) return;
   kutu.innerHTML = d.rows.map(r => `<button type="button" class="income-summary-item fox-card fox-card--${r.method ? 'income' : 'neutral'} fox-card--link" data-onclick="goTo('reservations')" title="Rezervasyonları aç"><span>${escapeHtml(r.label)}</span><strong>${escapeHtml(tl(r.amount))}</strong><small>${r.count} ödeme · %${d.total > 0 ? Math.round(r.amount / d.total * 100) : 0}</small></button>`).join('');
+}
+
+/**
+ * Finans → Gelirler: donemin kur farki (dovizli rezervasyon Asama 3, kullanici 17.12.2026).
+ * Tek hesap BookingFx.periodFxDiff; odeme tarihine gore secilir (tahsilat bolumuyle ayni
+ * kural ve ayni mulk suzgeci). Kur farki ciroya, toplam gelire ve kara GIRMEZ: defter
+ * rezervasyonun TL tutarini kullanir. Donemde dovizli odeme yoksa bolum gizlidir.
+ */
+function renderIncomeFxDiff(tl, odemeler, aralik) {
+  const bolum = typeof document !== 'undefined' ? document.getElementById('incomeFxSection') : null;
+  if (!bolum) return;
+  const Fx = typeof BookingFx !== 'undefined' ? BookingFx : null;
+  if (!Fx || typeof Fx.periodFxDiff !== 'function') { bolum.hidden = true; return; }
+  const d = Fx.periodFxDiff(odemeler, appData.bookings || [], aralik?.start || null, aralik?.end || null);
+  if (!d.count && !d.unknown) { bolum.hidden = true; return; }
+  bolum.hidden = false;
+  const kurus = v => `${(v > 0 ? '+' : v < 0 ? '−' : '')}${Math.abs(v).toLocaleString('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} TL`;
+  const bilinmeyen = d.unknown ? ` ${d.unknown} dövizli ödemenin rezervasyonu ya da rezervasyon kuru bulunamadı; farkı hesaplanmadı.` : '';
+  setEl('incomeFxNote', `Seçili dönemde ödeme tarihine göre ${d.count} dövizli ödeme. Kur farkı, ödeme günündeki kur ile rezervasyon kuru arasındaki farktır; ciroya ve kâra girmez.${bilinmeyen}`);
+  const kart = (tur, ad, deger, alt) => `<div class="income-summary-item fox-card fox-card--${tur}"><span>${escapeHtml(ad)}</span><strong>${escapeHtml(deger)}</strong><small>${escapeHtml(alt)}</small></div>`;
+  const kazancAdet = d.items.filter(i => i.diff > 0).length;
+  const kayipAdet = d.items.filter(i => i.diff < 0).length;
+  const kartlar = document.getElementById('incomeFxCards');
+  if (kartlar) kartlar.innerHTML = [
+    kart(d.total > 0 ? 'income' : d.total < 0 ? 'expense' : 'neutral', 'Net kur farkı', kurus(d.total), 'Kazanç + kayıp'),
+    kart('income', 'Kur kazancı', kurus(d.gain), `${kazancAdet} ödeme`),
+    kart('expense', 'Kur kaybı', kurus(d.loss), `${kayipAdet} ödeme`)
+  ].join('');
+  const govde = document.getElementById('incomeFxBody');
+  if (!govde) return;
+  const oran = v => (v ? Fx.formatRate(v) : '—');
+  govde.innerHTML = d.items.map(i => {
+    const b = i.booking;
+    const ac = `data-onclick="openBookingDetailsPanel(decodeURIComponent('${encodeActionArg(String(b.id))}'))"`;
+    const renk = i.diff > 0 ? 'fox-text-income' : i.diff < 0 ? 'fox-text-expense' : '';
+    return `<tr>
+      <td data-label="Ödeme tarihi">${escapeHtml(formatTrDate(i.payment.paid_on))}</td>
+      <td data-label="Misafir"><button type="button" class="lex-link-inline" ${ac} title="Rezervasyonu aç">${escapeHtml(String(b.guest || b.guest_name || 'Misafir'))}</button></td>
+      <td data-label="Döviz">${escapeHtml(Fx.format(i.original, i.currency))} = ${escapeHtml(tl(i.amount))}</td>
+      <td data-label="Ödeme kuru / rezervasyon kuru">${escapeHtml(oran(i.paymentRate))} / ${escapeHtml(oran(i.bookingRate))}</td>
+      <td data-label="Kur farkı"><strong class="${renk}">${escapeHtml(kurus(i.diff))}</strong></td>
+    </tr>`;
+  }).join('');
 }
 
 function renderIncomeSection(ledger) {

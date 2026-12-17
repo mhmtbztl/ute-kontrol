@@ -5629,3 +5629,5 @@ button.pricing-day.is-booked:hover { background: var(--fox-info-bg); border-colo
   .rez-collect-booking--suspect td:first-child { box-shadow: none; }
   .rez-collect-booking--suspect { box-shadow: inset 3px 0 0 var(--lx-down-fg); }
 }
+.income-fx { margin-top: 12px; }
+.income-fx__table td strong { font-weight: 500; }

@@ -472,6 +472,36 @@ try {
     app.renderIncomeCollections(tl);
     check(g('incomeCollectionsSection').hidden === true, 'TY11. Satış verisini okuyamayan rolde bölüm gizli ("0 TL" yazılmaz)', 'görünüyor');
     app.setActiveTenantForTests(null);
+
+    // Kur farki (dovizli rezervasyon Asama 3): Finans → Gelirler, odeme tarihine gore, ciroya girmez.
+    global.BookingFx = global.BookingFx || require('./booking_fx.js');
+    check(g('incomeFxSection').hidden !== false, 'TY13a. Dönemde dövizli ödeme yoksa kur farkı bölümü gizli', 'görünüyor');
+    app.setActiveTenantForTests({ id: '00000000-0000-4000-8000-000000000001', name: 'Test', role: 'owner' });
+    const fxRez = rezB('rf', 36000, { guest: 'John Smith', financialDetails: { input: { fx: { currency: 'EUR', rate: 36, rateDate: `${buAy}-01`, due: 1000 } } } });
+    const fxOdemeler = [
+      { id: 'fx-1', booking_id: 'rf', paid_on: `${buAy}-02`, amount: 18500, currency: 'EUR', original_amount: 500, fx_rate: 37, kind: 'DEPOSIT', method: 'BANK_TRANSFER' },
+      { id: 'fx-2', booking_id: 'rf', paid_on: `${buAy}-04`, amount: 3550, currency: 'EUR', original_amount: 100, fx_rate: 35.5, kind: 'INTERIM', method: 'CASH' },
+      { id: 'fx-3', booking_id: 'rf', paid_on: `${buAy}-04`, amount: 1000, kind: 'INTERIM', method: 'CASH' }
+    ];
+    app.setAppData(veri({ bookings: [fxRez], cleaningTasks: [], bookingPayments: fxOdemeler }));
+    ayFiltresi();
+    app.renderIncomeCollections(tl);
+    const fxKart = g('incomeFxCards').innerHTML;
+    const fxGovde = g('incomeFxBody').innerHTML;
+    const fxNot = g('incomeFxNote').innerText || g('incomeFxNote').textContent || '';
+    check(g('incomeFxSection').hidden === false && /Net kur farkı<\/span><strong>\+450 TL/.test(fxKart)
+      && /Kur kazancı<\/span><strong>\+500 TL/.test(fxKart) && /Kur kaybı<\/span><strong>−50 TL/.test(fxKart)
+      && /2 dövizli ödeme/.test(fxNot) && /ciroya ve kâra girmez/.test(fxNot),
+      'TY13b. Kur farkı ödeme tarihine göre toplanır: kazanç ve kayıp ayrı, TL ödeme fark üretmez', fxKart + ' | ' + fxNot);
+    check((fxGovde.match(/<tr>/g) || []).length === 2 && /John Smith/.test(fxGovde) && /openBookingDetailsPanel\(/.test(fxGovde)
+      && /37,00 \/ 36,00/.test(fxGovde) && /data-label="Kur farkı"/.test(fxGovde),
+      'TY13c. Her dövizli ödeme satırda: misafir rezervasyonu açar, ödeme kuru / rezervasyon kuru yazar', fxGovde.slice(0, 900));
+    app.setAppData(veri({ bookings: [], cleaningTasks: [], bookingPayments: fxOdemeler }));
+    app.renderIncomeCollections(tl);
+    check(g('incomeFxSection').hidden === false && /rezervasyonu ya da rezervasyon kuru bulunamadı/.test(g('incomeFxNote').textContent || g('incomeFxNote').innerText || '')
+      && (g('incomeFxBody').innerHTML.match(/<tr>/g) || []).length === 0,
+      'TY13d. Rezervasyonu bulunamayan dövizli ödemede fark uydurulmaz, notta sayılır', g('incomeFxNote').textContent);
+    app.setActiveTenantForTests(null);
     const SRC = fs.readFileSync(path.join(KOK, 'app.js'), 'utf8');
     const govde = SRC.slice(SRC.indexOf('async function updateBookingPayment'), SRC.indexOf('/** "Tahsilat ekle"'));
     check(/from\('booking_payments'\)\.update\(patch\)/.test(govde) && /requireCloudForWrite/.test(govde) && /data\.length === 0/.test(govde)

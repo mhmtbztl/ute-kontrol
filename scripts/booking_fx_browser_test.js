@@ -117,6 +117,14 @@ const check = (c, n, d) => c ? (pass++, console.log('[PASS] ' + n)) : (fail++, c
       const lines = await page.evaluate(() => tapeBookingLines(appData.bookings.find(b => b.guest === 'Mr Smith')).map(x => x.join(': ')).join(' | '));
       check(/1\.200 €/.test(lines) && /Kur: 1 EUR = 36,85 TL/.test(lines), 'Takvim bilgi karti doviz ve kuru yazar', lines);
 
+      // --- Asama 3: Finans → Gelirler donem kur farki (odeme tarihine gore, ciroya girmez)
+      const fin = await page.evaluate(() => { currentFilter.period = 'ALL'; switchTab('finance'); if (typeof setFinanceView === 'function') setFinanceView('income');
+        const s = document.getElementById('incomeFxSection'); return { hidden: !s || s.hidden || !s.offsetParent, cards: (document.getElementById('incomeFxCards') || {}).innerText || '', rows: document.querySelectorAll('#incomeFxBody tr').length, body: (document.getElementById('incomeFxBody') || {}).innerText || '' }; });
+      check(!fin.hidden && /Net kur farkı\s*\+735/.test(fin.cards) && /Kur kaybı\s*0 TL/.test(fin.cards) && fin.rows === 2 && /37,90 \/ 36,85/.test(fin.body),
+        'Asama 3: Finans kur farki +735 TL, iki dovizli odeme satiri (37,90 / 36,85)', fin);
+      if (vp.width < 640) { const ov = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth); check(ov <= 1, 'Telefonda Finans kur farki tasmaz', ov); }
+      await page.evaluate(() => switchTab('reservations'));
+      await page.evaluate(id => openBookingDetailsPanel(id), await page.evaluate(() => appData.bookings.find(b => b.guest === 'Mr Smith').id)); await page.waitForTimeout(300);
       // --- Duzenleme doviz rakamlariyla acilir
       await page.locator('.side-panel button', { hasText: 'Düzenle' }).click(); await page.waitForTimeout(400);
       const ed = await page.evaluate(() => ({ cur: document.getElementById('resCurrency').value, rate: document.getElementById('resFxRate').value, net: document.getElementById('resNetAmount').value, gross: document.getElementById('resGross').value, lab: document.querySelector('#bookingModal label[for="resNetAmount"]').textContent }));
