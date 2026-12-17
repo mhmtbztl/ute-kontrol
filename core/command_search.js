@@ -61,6 +61,7 @@
     { icon: '👷', title: 'Operasyon › Saha ekibi', words: 'saha ekibi personel temizlikci usta calisan', target: { kind: 'tab', tab: 'operations', opsView: 'people' }, need: 'manage' },
     { icon: '🎯', title: 'Talepler', words: 'talep satis lead musteri adayi teklif yeni musteri', target: { kind: 'tab', tab: 'leads' }, need: 'sales' },
     { icon: '👥', title: 'Misafirler', words: 'misafir musteri crm rehber kisi', target: { kind: 'tab', tab: 'guests' }, need: 'sales' },
+    { icon: '🏷️', title: 'Fırsatlar', words: 'firsat bos gece son dakika kampanya indirim', target: { kind: 'tab', tab: 'opportunities' }, need: 'sales' },
     { icon: '🏷️', title: 'Fiyatlandırma', words: 'fiyat fiyatlandirma adr gecelik indirim bosluk gecesi', target: { kind: 'tab', tab: 'pricing' } },
     { icon: '💰', title: 'Finans', words: 'finans gelir ciro kar zarar net kar ay kapanisi defter', target: { kind: 'tab', tab: 'finance' }, need: 'ledger' },
     { icon: '💸', title: 'Giderler', words: 'gider harcama masraf opex capex fatura', target: { kind: 'tab', tab: 'expenses' }, need: 'ledger' },

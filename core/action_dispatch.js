@@ -90,7 +90,7 @@
     'stepReservationPeriod', 'onReservationScopeChange', 'submitAccountDeletion', 'submitMemberInvite',
     'submitMonthClose', 'submitMonthReopen', 'submitQuickLead', 'switchActiveTenant', 'switchAuthTab',
     'switchHelpTab', 'switchTab', 'switchWaModalTab', 'syncCommissionFromRate',
-    'toggleTheme', 'openTabFromDeepLink', 'setTodayVilla', 'toggleTodayTeam', 'openTeamTask', 'downloadTodayExcel', 'printTodayPdf', 'setTeamTaskRouting', 'resetTeamTaskRouting',
+    'toggleTheme', 'openTabFromDeepLink', 'setTodayVilla', 'toggleTodayTeam', 'openTeamTask', 'applyOpportunityPrice', 'openOpportunityCampaign', 'downloadTodayExcel', 'printTodayPdf', 'setTeamTaskRouting', 'resetTeamTaskRouting',
     'removeBusinessLogo', 'syncRateFromCommission', 'toggleSettingsLeadSource', 'uploadBusinessLogo',
     'toggleBookingChannelRowRate', 'toggleHeaderDropdown', 'toggleMobileFilters', 'toggleReservationRangePicker',
     'toggleNewBookingChannelRate', 'toggleNotificationDrawer', 'toggleResDatePicker',

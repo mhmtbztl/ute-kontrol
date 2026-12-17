@@ -69,12 +69,18 @@ async function test(name, fn) {
     );
   });
 
-  await test('Bugun gorev satiri yalniz bos gecede ve yazma yetkisiyle uygulama acar; digerleri ilgili ekrana gider', async () => {
+  // 17.12.2026: bos gece satiri artik Firsatlar sayfasini acar; fiyati takvime yazan onay
+  // oradaki 'Fiyatı takvime yaz' dugmesindedir (yetki kapisi renderOpportunitiesTab'ta).
+  await test('Bugun gorev satiri bos gecede Firsatlar sayfasini acar; digerleri ilgili ekrana gider', async () => {
     const source = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8').replace(/\r\n?/g, '\n');
     const i = source.indexOf('function openTeamTask(');
     const govde = source.slice(i, source.indexOf('\nfunction ', i + 10));
-    assert.match(govde, /task\.type === 'GAP_NIGHT' && canWriteSalesRole\(/);
-    assert.strictEqual((govde.match(/handleQuickActionTrigger\(/g) || []).length, 1);
+    assert.match(govde, /task\.type === 'GAP_NIGHT'\) \{\s*openOpportunitiesPage\(task\.entity/);
+    assert.strictEqual((govde.match(/handleQuickActionTrigger\(/g) || []).length, 0);
+    const r = source.indexOf('function renderOpportunitiesTab(');
+    const sayfa = source.slice(r, source.indexOf('\nfunction ', r + 10));
+    assert.match(sayfa, /const yazabilir = canWriteSalesRole\(role\) && canManageTenantRole\(role\)/);
+    assert.match(sayfa, /yazabilir && fiyatVar \? .*applyOpportunityPrice/);
     assert.match(govde, /openTabFromDeepLink\(task\.target/);
     assert.doesNotMatch(govde, /['"]BELLA['"]/);
   });

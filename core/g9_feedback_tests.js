@@ -2439,7 +2439,7 @@ async function fiyatEkraniYenidenTasarimDavranisi() {
   // Kurallar: satir tiklaninca form o kurali yukler; satiscida satir dugme degil.
   el('pricingRuleScope').value = 'PROPERTY';
   App.editPricingRule('gapNight');
-  check(el('pricingRuleKey').value === 'gapNight' && el('pricingRuleParameterLabel').textContent === 'En çok boş gece' && String(el('pricingRuleParameter').value) === '2'
+  check(el('pricingRuleKey').value === 'gapNight' && el('pricingRuleParameterLabel').textContent === 'En çok boş gece' && String(el('pricingRuleParameter').value) === '3'
     && /editPricingRule\(decodeURIComponent\('gapNight'\)\)/.test(el('pricingRulesTable').innerHTML) && /is-editing/.test(el('pricingRulesTable').innerHTML),
     'F-16 Kural satirina tiklamak formu o kuralin gecerli degeriyle doldurur');
   kur('sales');

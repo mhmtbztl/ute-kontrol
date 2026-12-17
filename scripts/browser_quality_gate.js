@@ -423,7 +423,7 @@ async function main() {
         `Gider sablonu: ${JSON.stringify({ sheets: tplWb.SheetNames, rows: tplRows.length, tplValid })}`);
       await page.click('[data-onclick="openImportConvertPrompt(\'BOOKINGS\')"]');
       const convertPrompt = await page.inputValue('#chatGptQuestionPrompt');
-      assert(/IMPORT_TEMPLATE_CONVERT/.test(convertPrompt) && /"code":"test"/.test(convertPrompt) && /Misafirden Temizlik Ücreti/.test(convertPrompt),
+      assert(/^# Lexbnb · Tabloyu şablona çevir/.test(convertPrompt) && /"code":"test"/.test(convertPrompt) && /Misafirden Temizlik Ücreti/.test(convertPrompt),
         `ChatGPT donusum istemi: ${convertPrompt.slice(0, 300)}`);
       await page.evaluate(() => { closeChatGptQuestionModal(); closeImportModal(); });
       passed.push('18. içe aktarma ekranı geçerli değerleri gösterir; şablon 3 sayfa ve boş; ChatGPT dönüşüm istemi kod taşır');

@@ -48,6 +48,7 @@ const allTestFiles = [
 
   // 7 Phase 11 Pricing Suites
   'gap_night_tests.js',
+  'sales_opportunities_tests.js',
 
   // 7 Phase 12 Executive & Final Product Suites
   'executive_dashboard_tests.js',
