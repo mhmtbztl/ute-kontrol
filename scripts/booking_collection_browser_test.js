@@ -61,7 +61,7 @@ const num = s => Number(String(s || '').replace(/[^\d,-]/g, '').replace(/\./g, '
         return { collected: num(await r.locator('.reservation-collected > strong').innerText()), outstanding: num(await r.locator('.reservation-outstanding').innerText()), text: await r.innerText() };
       };
       const kpi = async label => page.evaluate(l => {
-        const card = [...document.querySelectorAll('#tab-reservations .lex-kpi, #tab-reservations .kpi-card, #tab-reservations [class*=kpi]')].find(c => (c.innerText || '').split('\n')[0].trim() === l);
+        const card = [...document.querySelectorAll('#tab-reservations .lex-kpi, #tab-reservations .kpi-card, #tab-reservations [class*=kpi]')].find(c => (c.innerText || '').split('\n')[0].trim().startsWith(l));
         return card ? card.innerText : null;
       }, label);
       const panelKpis = () => page.evaluate(() => [...document.querySelectorAll('.side-panel .booking-collection .lex-kpi')].map(k => k.innerText.replace(/\s+/g, ' ')));
@@ -69,8 +69,20 @@ const num = s => Number(String(s || '').replace(/[^\d,-]/g, '').replace(/\./g, '
       // --- Liste (istek 6)
       let y = await rowNums('Yusuf');
       check(y.collected === 5000 && y.outstanding === 12000 && /14\.500/.test(y.text), 'Liste: Yusuf Tahsil edilen 5.000 / Kalan tahsilat 12.000 / Giderler sonrasi kalan 14.500', y);
-      const donemde = await kpi('Dönemde alınan tahsilat');
-      check(donemde !== null && !/5\.000/.test(donemde), 'Kasim kaporasi Aralik "Donemde alinan tahsilat"a girmez', donemde);
+      const donemde = await kpi('Alınan tahsilat · ');
+      check(donemde !== null && !/5\.000/.test(donemde) && /Aralık 2026/.test(donemde), 'Kasim kaporasi Aralik "Alinan tahsilat"a girmez; kart araligi yazar', donemde);
+      await page.locator('.rez-collect-card__open').click();
+      await page.waitForTimeout(200);
+      const sayfa = await page.evaluate(() => ({
+        acik: !document.getElementById('rezCollectionsPage').hidden,
+        listeGizli: document.getElementById('manageBookingsTableBody').closest('.table-responsive').hidden,
+        baslik: document.querySelector('#rezCollectionsPage .fox-subpage__title')?.innerText || ''
+      }));
+      check(sayfa.acik && sayfa.listeGizli && /Alınan tahsilat · /.test(sayfa.baslik), 'Karta dokununca ay ay tahsilat sayfasi acilir, liste gizlenir', sayfa);
+      await page.locator('#rezCollectionsPage .fox-back').click();
+      await page.waitForTimeout(200);
+      check(await page.evaluate(() => document.getElementById('rezCollectionsPage').hidden && !document.getElementById('manageBookingsTableBody').closest('.table-responsive').hidden),
+        'Geri ile liste geri gelir', null);
       const kalanKart = await kpi('Kalan tahsilat');
       check(kalanKart && /25\.72[23]/.test(kalanKart) && /Listelenen rezervasyonların açık bakiyesi/.test(kalanKart), 'Kart "Kalan tahsilat" = acik bakiyeler toplami (12.000 + 13.722,79)', kalanKart);
       check(!!(await kpi('Giderler sonrası kalan (tahmini)')), 'Kart adi "Giderler sonrasi kalan (tahmini)"', null);

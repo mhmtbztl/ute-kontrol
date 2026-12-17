@@ -8912,13 +8912,16 @@ function bookingCollectionSectionHtml(booking) {
   const methodOptions = [['', 'Yöntem —'], ['CASH', 'Nakit'], ['BANK_TRANSFER', 'Havale/EFT'], ['CARD', 'Kart'], ['OTA', 'OTA'], ['OTHER', 'Diğer']]
     .map(([v, l]) => `<option value="${v}"${otaKanali && !kaporaAlinir && v === 'OTA' ? ' selected' : ''}>${l}</option>`).join('');
   const kaporaNotu = kaporaAlinir ? '' : `<p class="sub-text">Bu kanalda kapora alınmıyor; ödemeyi platform aktarır. <button type="button" class="lex-link-inline" data-onclick="goTo('settings:channels')">Ayarlar → Kanallar</button>’dan değiştirebilirsiniz.</p>`;
+  // Gecmis konaklamaya sonradan girilen odemede tarih bugun varsayilmaz (kullanici 17.12.2026:
+  // gecmis tahsilat bugunun tahsilati gibi gorunuyordu).
+  const gecmisKonaklama = String(booking.checkOut || booking.check_out || '9999') < getTodayStr();
   const tahsilatFormu = yazabilir && !c.cancelled ? `<button type="button" class="btn btn-primary booking-payment-open" data-onclick="toggleBookingPaymentForm(true)">Tahsilat ekle</button>
     <div id="bookingPaymentForm" class="booking-payment-form" hidden>
       <label class="booking-payment-field">Tür<select id="bookingPaymentKind" class="form-control">${kindOptions}</select></label>
       ${(h => fx ? h.replace('(₺)', `(${BookingFx.SYMBOLS[fx.currency]})`) : h)('<label class="booking-payment-field">Tutar (₺)<input id="bookingPaymentAmount" class="form-control" type="number" min="0.01" step="0.01" inputmode="decimal"></label>')}
       ${fx ? `<label class="booking-payment-field">Ödeme günü kuru (1 ${escapeHtml(fx.currency)} = ? TL)<input id="bookingPaymentFxRate" class="form-control" inputmode="decimal" value="${escapeHtml(String(fx.rate))}"></label>` : ''}
       <button type="button" class="lex-link-inline booking-payment-fill" data-onclick="fillBookingPaymentRemaining(decodeURIComponent('${encodeActionArg(String(booking.id))}'))"${c.remaining > 0 ? '' : ' disabled'}>Kalanın tamamını al (${escapeHtml(fx ? fxMoney(fx.remaining) : money(c.remaining))})</button>
-      <label class="booking-payment-field">Ödeme tarihi<input id="bookingPaymentDate" class="form-control" type="date" value="${escapeHtml(getTodayStr())}"></label>
+      <label class="booking-payment-field">Ödeme tarihi<input id="bookingPaymentDate" class="form-control" type="date" value="${escapeHtml(gecmisKonaklama ? '' : getTodayStr())}"${gecmisKonaklama ? ' aria-describedby="bookingPaymentDateNote"' : ''}>${gecmisKonaklama ? '<small id="bookingPaymentDateNote" class="field-note">Konaklama bitmiş: ödemenin alındığı günü seçin (bugün varsayılmaz).</small>' : ''}</label>
       <label class="booking-payment-field">Yöntem<select id="bookingPaymentMethod" class="form-control">${methodOptions}</select></label>
       <label class="booking-payment-field booking-payment-note">Not (isteğe bağlı)<input id="bookingPaymentNote" class="form-control" maxlength="1000"></label>
       <div class="booking-payment-actions"><button type="button" class="btn btn-secondary" data-onclick="toggleBookingPaymentForm(false)">Vazgeç</button><button type="button" class="btn btn-primary" id="bookingPaymentSaveBtn" data-onclick="saveBookingPayment(decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Ödeme ekle</button></div>
@@ -9250,15 +9253,149 @@ function paymentMethodBreakdownHtml(payments, fmt) {
   return metin ? `<div class="reservation-sub reservation-payment-methods">${escapeHtml(metin)}</div>` : '';
 }
 
+// --- Alinan tahsilat (kullanici 17.12.2026) ---------------------------------------
+// Kart tarih araligini acikca yazar ve tahsilati konaklamaya gore boler (bu donemin,
+// ileri tarihli, gecmis). Dokununca alt sayfa: odeme ayi → konaklama ayi tablosu ve
+// tek tek odemeler. Odeme tarihi kullanicinin girdigi paid_on'dur; uygulama alinma
+// gununu BILEMEZ. Gecmis konaklamaya kayit gunu tarihiyle girilmis odeme isaretlenir
+// (tarih uydurulmaz, duzeltme rezervasyon panelindeki "Düzenle"dedir).
+let rezCollectionsPageOpen = false;
+
+function markBookingDepositDateChosen() {
+  const tarih = document.getElementById('resDepositDate');
+  if (tarih) tarih.dataset.chosen = '1';
+  return true;
+}
+
+function trMonthLabel(monthKey) {
+  const [y, m] = String(monthKey || '').split('-').map(Number);
+  return y && m ? `${RES_CAL_MONTHS_TR[m - 1]} ${y}` : '—';
+}
+
+function trDayMonthLabel(dateStr, withYear) {
+  const [y, m, d] = String(dateStr || '').split('-').map(Number);
+  return y && m && d ? `${d} ${RES_CAL_MONTHS_TR[m - 1]}${withYear ? ` ${y}` : ''}` : '—';
+}
+
+/** "1–17 Aralık 2026" / "1 Ekim – 31 Aralık 2026"; aralik bugunu asiyorsa bugunde biter. */
+function collectionRangeInfo(start, end) {
+  const today = getTodayStr();
+  const sonGun = end && end > today && start <= today ? today : end;
+  const bugune = sonGun !== end;
+  const [ys, ms] = String(start).split('-');
+  const [ye, me] = String(sonGun).split('-');
+  let label;
+  if (ys === ye && ms === me) label = `${Number(String(start).slice(8))}–${trDayMonthLabel(sonGun, true)}`;
+  else if (ys === ye) label = `${trDayMonthLabel(start, false)} – ${trDayMonthLabel(sonGun, true)}`;
+  else label = `${trDayMonthLabel(start, true)} – ${trDayMonthLabel(sonGun, true)}`;
+  return { start, end: sonGun, label: bugune ? `${label} (bugüne kadar)` : label };
+}
+
+/** Gecmis konaklamaya, kayit gunuyle ayni tarihte girilmis odeme: tarih buyuk ihtimalle varsayilan kaldi. */
+function isPaymentDateSuspect(item) {
+  const p = item.payment || {};
+  const kayitGunu = String(p.created_at || '').slice(0, 10);
+  const cikis = String(item.booking?.checkOut || item.booking?.check_out || '');
+  return !!(kayitGunu && cikis && p.paid_on === kayitGunu && cikis < String(p.paid_on));
+}
+
+function reservationCollectionsData() {
+  const engine = getBookingPaymentEngine();
+  if (!engine || typeof engine.collectionsByStay !== 'function') return null;
+  const range = collectionRangeInfo(reservationListRange.start, reservationListRange.end);
+  const data = engine.collectionsByStay(appData.bookingPayments || [], appData.bookings || [], reservationListRange.start, reservationListRange.end);
+  data.items.forEach(item => { item.suspect = isPaymentDateSuspect(item); });
+  return { ...data, range };
+}
+
+function reservationCollectionsCardHtml(data, tl) {
+  if (!data) {
+    return `<div class="lex-kpi fox-card fox-card--neutral"><dt>Alınan tahsilat</dt><dd class="lex-kpi__value">—</dd><dd class="lex-kpi__sub">Tahsilat motoru yüklenemedi</dd></div>`;
+  }
+  const parcalar = data.buckets.filter(b => b.count > 0).map(b => {
+    const ad = { current: 'Bu dönemin konaklamaları', future: 'İleri tarihli (kapora)', past: 'Geçmiş konaklamalar', unknown: 'Rezervasyonu bulunamayan' }[b.relation];
+    return `${ad} ${tl(b.amount)}`;
+  });
+  const supheli = data.items.filter(i => i.suspect).length;
+  const alt = data.count
+    ? [parcalar.join(' · '), supheli ? `${supheli} ödemenin tarihi kontrol edilmeli` : ''].filter(Boolean).join(' · ')
+    : 'Bu tarih aralığında ödeme kaydı yok';
+  return `<div class="lex-kpi fox-card fox-card--${data.count ? 'income' : 'neutral'} fox-card--link rez-collect-card">`
+    + `<dt><button type="button" class="rez-collect-card__open" data-onclick="openReservationCollectionsPage()" aria-label="Alınan tahsilat, ${escapeHtml(data.range.label)}: ay ay dağılımı aç">Alınan tahsilat · ${escapeHtml(data.range.label)}</button></dt>`
+    + `<dd class="lex-kpi__value">${escapeHtml(tl(data.total))}</dd>`
+    + `<dd class="lex-kpi__sub">${escapeHtml(alt)}</dd>`
+    + `<dd class="lex-kpi__sub rez-collect-card__hint">Ödeme tarihine göre · filtrelerden bağımsız · ay ay dağılım →</dd></div>`;
+}
+
+function reservationCollectionsPageHtml(data, tl) {
+  const geri = '<button type="button" class="fox-back" data-onclick="closeReservationCollectionsPage()">← Rezervasyonlar</button>';
+  if (!data) return `<article class="fox-subpage">${geri}<p class="lex-note">Tahsilat motoru yüklenemedi.</p></article>`;
+  const relAd = r => ({ current: 'bu dönem', future: 'ileri tarihli', past: 'geçmiş', unknown: 'rezervasyon yok' }[r]);
+  const ozet = data.buckets.filter(b => b.count > 0)
+    .map(b => `<div class="income-summary-item fox-card fox-card--${b.relation === 'unknown' ? 'neutral' : 'income'}"><span>${escapeHtml(b.label)}</span><strong>${escapeHtml(tl(b.amount))}</strong><small>${b.count} ödeme</small></div>`).join('');
+  const cokAy = data.byPaymentMonth.length > 1;
+  const tablo = data.byPaymentMonth.map(m => {
+    const baslik = cokAy ? `<tr class="rez-collect-month"><th colspan="3" scope="colgroup">${escapeHtml(trMonthLabel(m.month))} içinde alınan · ${escapeHtml(tl(m.amount))}</th></tr>` : '';
+    const satirlar = m.stays.map(s => `<tr><td data-label="Konaklama ayı">${escapeHtml(s.stayMonth ? trMonthLabel(s.stayMonth) : 'Rezervasyon bulunamadı')} <span class="sub-text">(${escapeHtml(relAd(s.relation))})</span></td>`
+      + `<td data-label="Alınan">${escapeHtml(tl(s.amount))} <span class="sub-text">· ${s.count} ödeme</span></td>`
+      + `<td data-label="Yöntem">${escapeHtml(s.methods.map(r => s.methods.length > 1 ? `${r.label} ${tl(r.amount)}` : r.label).join(' · '))}</td></tr>`).join('');
+    return baslik + satirlar;
+  }).join('');
+  const odemeler = data.items.map(item => {
+    const b = item.booking;
+    const ad = b ? `${b.guest || b.guest_name || 'Misafir'} · ${appData?.villas?.[b.villa]?.name || b.villa || '—'}` : 'Rezervasyon bulunamadı';
+    const konaklama = b ? `${formatTrDate(b.checkIn || b.check_in)} – ${formatTrDate(b.checkOut || b.check_out)}` : '—';
+    const uyari = item.suspect ? `<div class="rez-collect-warn">Ödeme tarihi kaydın girildiği günle aynı, konaklama ise daha önce bitmiş. Ödeme o gün alınmadıysa tarihi düzeltin.</div>` : '';
+    const ac = b ? `<button type="button" class="lex-link-inline" data-onclick="openBookingDetailsPanel(decodeURIComponent('${encodeActionArg(String(b.id))}'))">${item.suspect ? 'Tarihi düzelt' : 'Rezervasyonu aç'}</button>` : '';
+    return `<tr${item.suspect ? ' class="rez-collect-suspect"' : ''}><td data-label="Ödeme tarihi">${escapeHtml(formatTrDate(item.payment.paid_on))}</td>`
+      + `<td data-label="Rezervasyon">${escapeHtml(ad)}<div class="sub-text">Konaklama ${escapeHtml(konaklama)}</div>${uyari}</td>`
+      + `<td data-label="Tutar">${escapeHtml(tl(item.amount))}<div class="sub-text">${escapeHtml(getBookingPaymentEngine()?.methodLabel(item.payment.method) || '—')}</div></td>`
+      + `<td data-label="">${ac}</td></tr>`;
+  }).join('');
+  return `<article class="fox-subpage fox-subpage--income rez-collect-page">${geri}
+    <h2 class="fox-subpage__title">Alınan tahsilat · ${escapeHtml(data.range.label)}</h2>
+    <p class="lex-note">Ödeme tarihi bu aralıkta olan tüm ödemeler: ${escapeHtml(tl(data.total))}, ${data.count} ödeme. Ödeme tarihi, ödemeyi girerken yazdığınız tarihtir; uygulama paranın gerçekte hangi gün geldiğini bilemez. Mülk, kanal ve arama filtreleri bu sayfayı değiştirmez.</p>
+    ${data.count ? `<div class="income-summary-grid">${ozet}</div>
+    <h3 class="rez-collect-h">Hangi konaklama için alındı</h3>
+    <div class="table-responsive"><table class="data-table mobile-cards rez-collect-table"><thead><tr><th>Konaklama ayı</th><th>Alınan</th><th>Yöntem</th></tr></thead><tbody>${tablo}</tbody></table></div>
+    <h3 class="rez-collect-h">Ödemeler</h3>
+    <div class="table-responsive"><table class="data-table mobile-cards rez-collect-table"><thead><tr><th>Ödeme tarihi</th><th>Rezervasyon</th><th>Tutar</th><th></th></tr></thead><tbody>${odemeler}</tbody></table></div>`
+    : '<p class="lex-note">Bu tarih aralığında ödeme kaydı yok.</p>'}
+  </article>`;
+}
+
+function openReservationCollectionsPage() {
+  rezCollectionsPageOpen = true;
+  renderManageBookingsTable();
+  document.getElementById('rezCollectionsPage')?.scrollIntoView?.({ block: 'start' });
+  return true;
+}
+
+function closeReservationCollectionsPage() {
+  rezCollectionsPageOpen = false;
+  renderManageBookingsTable();
+  return true;
+}
+
+function syncReservationCollectionsPage(tl) {
+  const page = document.getElementById('rezCollectionsPage');
+  if (!page) return false;
+  const acik = rezCollectionsPageOpen;
+  page.hidden = !acik;
+  page.innerHTML = acik ? reservationCollectionsPageHtml(reservationCollectionsData(), tl) : '';
+  const liste = typeof page.closest === 'function' ? page.closest('section') : null;
+  if (liste && typeof liste.querySelectorAll === 'function') {
+    liste.querySelectorAll(':scope > .rez-filterbar, :scope > #rezTableSummaryPill, :scope > .table-responsive, :scope > #bookingsPagination')
+      .forEach(el => { el.hidden = acik; });
+  }
+  return acik;
+}
+
 function renderManageBookingsTable() {
   const tbody = document.getElementById('manageBookingsTableBody');
   if (!tbody) return;
   tbody.innerHTML = '';
   syncReservationRangeUi();
-  const paymentEngine = getBookingPaymentEngine();
-  const collectionTotal = paymentEngine
-    ? paymentEngine.totalCollections(appData.bookingPayments || [], reservationListRange.start, reservationListRange.end)
-    : null;
   refreshReservationChannelFilter();
   const filteredRows = getFilteredReservationListRows();
   const listSummary = computeReservationListSummary({
@@ -9287,12 +9424,14 @@ function renderManageBookingsTable() {
       + kpi('Satılan gece', escapeHtml(`${listSummary.soldNights} gece`))
       + kpi('Ciro', escapeHtml(tl(listSummary.netRoomRevenue)), `Brüt ${tl(listSummary.gross)} · komisyon ve indirim sonrası`, 'revenue')
       + kpi('Giderler sonrası kalan (tahmini)', escapeHtml(tl(listSummary.remaining)), `Kesintiler −${tl(listSummary.deductions)}`, 'income')
-      + kpi('Dönemde alınan tahsilat', escapeHtml(collectionTotal == null ? '—' : tl(collectionTotal)), paymentMethodBreakdownText(paymentEngine, appData.bookingPayments || [], reservationListRange.start, reservationListRange.end, tl) || 'Tarih aralığındaki tüm ödemeler', collectionTotal == null ? 'neutral' : 'income')
+      // Alinan tahsilat: tarih araligi kartta yazar, konaklamaya gore bolunur; dokununca ay ay sayfa.
+      + reservationCollectionsCardHtml(reservationCollectionsData(), tl)
       // Acik bakiye rezervasyon basina toplanir (bookingCollectionSummary); donem cirosundan
       // donemde alinan odeme cikarilarak HESAPLANMAZ (onceki ay alinan kapora dusmezdi).
       + kpi('Kalan tahsilat', escapeHtml(tl(filteredRows.reduce((t, row) => t + (bookingCollectionSummary(row.booking)?.remaining || 0), 0))), 'Listelenen rezervasyonların açık bakiyesi', 'expense')
       + '</dl>';
   }
+  syncReservationCollectionsPage(n => `${Math.round(n).toLocaleString('tr-TR')} TL`);
 
   if (filteredRows.length === 0) {
     tbody.innerHTML = '<tr><td colspan="11" style="text-align:center; padding: 30px; color: var(--color-slate-400);">Seçili dönemde rezervasyon bulunamadı.</td></tr>';
@@ -9419,7 +9558,7 @@ function saveQuickBooking(event) {
     const alanlar = document.getElementById('resPaymentFields');
     if (alanlar) alanlar.hidden = false;
     const tarih = document.getElementById('resDepositDate');
-    if (tarih && !tarih.value) tarih.value = getTodayStr();
+    if (tarih && !tarih.value) { tarih.value = getTodayStr(); tarih.dataset.chosen = ''; }
   }
   document.getElementById('resChannel').value = values.channel;
   setResDateRange(checkIn, checkOut);
@@ -9468,7 +9607,7 @@ function openBookingModal(editId = null) {
   const odemeAlanlari = document.getElementById('resPaymentFields');
   if (odemeAlanlari) odemeAlanlari.hidden = true;
   const odemeTarihi = document.getElementById('resDepositDate');
-  if (odemeTarihi) odemeTarihi.value = getTodayStr();
+  if (odemeTarihi) { odemeTarihi.value = getTodayStr(); odemeTarihi.dataset.chosen = ''; }
   bookingFormPaymentId = editId ? null : newClientUuid();
   const notesReset = document.getElementById('resNotes');
   if (notesReset) notesReset.value = '';
@@ -9738,7 +9877,7 @@ function toggleBookingPaymentReceived() {
   if (alanlar) alanlar.hidden = !acik;
   if (acik) {
     const tarih = document.getElementById('resDepositDate');
-    if (tarih && !tarih.value) tarih.value = getTodayStr();
+    if (tarih && !tarih.value) { tarih.value = getTodayStr(); tarih.dataset.chosen = ''; }
     if (!bookingFormPaymentId) bookingFormPaymentId = newClientUuid();
     updateBookingDepositDueNote();
     document.getElementById('resDeposit')?.focus();
@@ -10224,6 +10363,12 @@ async function saveBooking(e) {
       if (roundMoney(tutar) > due) throw bookingFieldError('resDeposit', `Tahsil edilen tutar, tahsil edilecek toplamdan (${fx ? BookingFx.format(due, fx.currency) : due.toLocaleString('tr-TR') + ' ₺'}) büyük olamaz.`);
       const paidOn = document.getElementById('resDepositDate')?.value || '';
       if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) throw bookingFieldError('resDepositDate', 'Ödeme tarihini seçin.');
+      // Gecmis konaklama: bugun otomatik yazildiysa kullanici gercek gunu secmeli; yoksa
+      // gecmis tahsilat bugunun tahsilati gibi gorunur (kullanici 17.12.2026).
+      const tarihAlani = document.getElementById('resDepositDate');
+      if (checkOut && checkOut < getTodayStr() && paidOn === getTodayStr() && tarihAlani?.dataset?.chosen !== '1') {
+        throw bookingFieldError('resDepositDate', 'Bu konaklama bitmiş. Ödemenin alındığı günü seçin; bugün otomatik yazıldı. Ödeme gerçekten bugün alındıysa tarihi yine de bir kez seçin.');
+      }
       if (!bookingFormPaymentId) bookingFormPaymentId = newClientUuid();
       const tamami = roundMoney(tutar) >= due;
       initialPayment = {
@@ -25698,6 +25843,10 @@ if (typeof module !== 'undefined' && module.exports) {
     sortReservationListRows,
     bookingPaymentEditFormHtml,
     paymentMethodBreakdownText,
+    openReservationCollectionsPage,
+    closeReservationCollectionsPage,
+    isPaymentDateSuspect,
+    collectionRangeInfo,
     renderIncomeCollections,
     bookingCollectionSectionHtml,
     computeReservationRowEconomics,
