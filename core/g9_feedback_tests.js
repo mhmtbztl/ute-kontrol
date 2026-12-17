@@ -1394,7 +1394,7 @@ async function rezervasyonOdemeDavranisi() {
     && /Temizlik −2\.500 ₺ \(planlı\)/.test(satir) && /29\.187,5 ₺/.test(satir),
     'L-227f Liste satiri ciro, indirim, komisyon, planli temizlik ve kalani gosterir', satir.slice(0, 600));
   check(/Ciro<\/dt><dd class="lex-kpi__value">31\.688 TL/.test(pill) && /Brüt 40\.000 TL/.test(pill) && /Giderler sonrası kalan \(tahmini\)/.test(pill)
-    && /Dönemde alınan tahsilat/.test(pill) && /Kalan tahsilat<\/dt>/.test(pill) && /Listelenen rezervasyonların açık bakiyesi/.test(pill),
+    && /Alınan tahsilat · /.test(pill) && /Kalan tahsilat<\/dt>/.test(pill) && /Listelenen rezervasyonların açık bakiyesi/.test(pill),
     'L-227g Ozet cubugu brut, ciro (komisyon ve indirim sonrasi), kesinti ve kalani ayri yazar', pill);
   check((html.match(/<th[^>]*>(Brüt \(₺\)|Ciro \(₺\)|Kesintiler|Giderler sonrası kalan|Tahsil edilen|Kalan tahsilat)<\/th>/g) || []).length === 6 && /colspan="11"/.test(app),
     'L-227h Tablo basliklari ve bos durum yeni sutun sayisiyla uyumlu');

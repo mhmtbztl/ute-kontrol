@@ -427,8 +427,29 @@ try {
     const satirHtml = g('manageBookingsTableBody').children.map(tr => tr.innerHTML).join('');
     check(/reservation-payment-methods">Havale\/EFT 3\.000 ₺ · Nakit 1\.000 ₺</.test(satirHtml),
       'TY7. Rezervasyon listesinde "Tahsil edilen" altında yönteme göre dağılım yazar', satirHtml.slice(0, 600));
-    check(/Dönemde alınan tahsilat[\s\S]*Havale\/EFT 3\.000 TL · Nakit 1\.000 TL · Kart 700 TL/.test(g('rezTableSummaryPill').innerHTML),
-      'TY8. Rezervasyon özetindeki tahsilat kartı yönteme göre dağılımı gösterir', g('rezTableSummaryPill').innerHTML);
+    const pillHtml = g('rezTableSummaryPill').innerHTML;
+    check(/Alınan tahsilat · \d+–\d+ [A-ZÇĞİÖŞÜa-zçğıöşü]+ \d{4}/.test(pillHtml) && /lex-kpi__value">4\.700 TL</.test(pillHtml)
+      && /Bu dönemin konaklamaları 4\.700 TL/.test(pillHtml) && /openReservationCollectionsPage\(\)/.test(pillHtml)
+      && /filtrelerden bağımsız/.test(pillHtml),
+      'TY8. Tahsilat kartı tarih aralığını yazar, konaklamaya göre böler ve ay ay sayfayı açar', pillHtml);
+    app.openReservationCollectionsPage();
+    const sayfaHtml = g('rezCollectionsPage').innerHTML;
+    check(g('rezCollectionsPage').hidden === false && /Hangi konaklama için alındı/.test(sayfaHtml)
+      && /Havale\/EFT 3\.000 TL · Nakit 1\.000 TL/.test(sayfaHtml) && /closeReservationCollectionsPage\(\)/.test(sayfaHtml)
+      && (sayfaHtml.match(/data-label="Ödeme tarihi"/g) || []).length === 3,
+      'TY8b. Alt sayfa konaklama ayına göre yöntem dağılımını ve 3 ödemeyi tek tek gösterir', sayfaHtml.slice(0, 1500));
+    app.closeReservationCollectionsPage();
+    check(g('rezCollectionsPage').hidden === true && g('rezCollectionsPage').innerHTML === '', 'TY8c. Geri dönünce alt sayfa kapanır', g('rezCollectionsPage').innerHTML);
+    check(app.collectionRangeInfo('2025-12-01', '2025-12-31').label === '1–31 Aralık 2025'
+      && app.collectionRangeInfo('2025-10-01', '2025-12-31').label === '1 Ekim – 31 Aralık 2025'
+      && app.collectionRangeInfo('2024-12-01', '2025-01-31').label === '1 Aralık 2024 – 31 Ocak 2025',
+      'TY8d. Kart tarih aralığını açık yazar', app.collectionRangeInfo('2025-10-01', '2025-12-31').label);
+    const supheli = { payment: { paid_on: '2026-12-17', created_at: '2026-12-17T09:12:00Z' }, booking: { checkOut: '2026-11-25' } };
+    check(app.isPaymentDateSuspect(supheli)
+      && !app.isPaymentDateSuspect({ ...supheli, payment: { ...supheli.payment, created_at: '2026-12-18T09:00:00Z' } })
+      && !app.isPaymentDateSuspect({ ...supheli, booking: { checkOut: '2026-12-20' } })
+      && !app.isPaymentDateSuspect({ payment: { paid_on: '2026-12-17' }, booking: { checkOut: '2026-11-25' } }),
+      'TY8e. Geçmiş konaklamaya kayıt günüyle girilmiş ödeme işaretlenir; başka hiçbir şey işaretlenmez', 'işaret yanlış');
 
     app.renderIncomeCollections(tl);
     const fin = g('incomeCollectionsByMethod').innerHTML;
