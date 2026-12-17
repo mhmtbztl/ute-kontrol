@@ -436,8 +436,17 @@ try {
     const sayfaHtml = g('rezCollectionsPage').innerHTML;
     check(g('rezCollectionsPage').hidden === false && /Hangi konaklama için alındı/.test(sayfaHtml)
       && /Havale\/EFT 3\.000 TL · Nakit 1\.000 TL/.test(sayfaHtml) && /closeReservationCollectionsPage\(\)/.test(sayfaHtml)
-      && (sayfaHtml.match(/data-label="Ödeme tarihi"/g) || []).length === 3,
-      'TY8b. Alt sayfa konaklama ayına göre yöntem dağılımını ve 3 ödemeyi tek tek gösterir', sayfaHtml.slice(0, 1500));
+      && (sayfaHtml.match(/class="rez-collect-booking/g) || []).length === 2 && (sayfaHtml.match(/<li class="rez-collect-pay/g) || []).length === 3,
+      'TY8b. Alt sayfa konaklama ayına göre yöntem dağılımını gösterir; 3 ödeme 2 rezervasyon altında gruplanır', sayfaHtml.slice(0, 1500));
+    {
+      const r1 = app.bookingCollectionSummary(app.getAppData().bookings[0]);
+      const rx = app.bookingCollectionSummary(app.getAppData().bookings[1]);
+      const tlx = n => `${Math.round(n).toLocaleString('tr-TR')} TL`;
+      const beklenen = (r1.remaining || 0) + (rx.remaining || 0);
+      check(r1.remaining > 0 && sayfaHtml.includes(`Kalan ${tlx(r1.remaining)}`) && sayfaHtml.includes(`Ödenen ${tlx(r1.paid)}`)
+        && sayfaHtml.includes(`Bu rezervasyonlarda kalan (bugün)</span><strong>${tlx(beklenen)}`),
+        'TY8f. Her rezervasyonda bugünkü kalan bir kez yazar; üstteki toplam her rezervasyonu bir kez sayar', sayfaHtml.slice(0, 3000));
+    }
     app.closeReservationCollectionsPage();
     check(g('rezCollectionsPage').hidden === true && g('rezCollectionsPage').innerHTML === '', 'TY8c. Geri dönünce alt sayfa kapanır', g('rezCollectionsPage').innerHTML);
     check(app.collectionRangeInfo('2025-12-01', '2025-12-31').label === '1–31 Aralık 2025'
