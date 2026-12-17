@@ -5615,3 +5615,17 @@ button.pricing-day.is-booked:hover { background: var(--fox-info-bg); border-colo
   .rez-collect-suspect td:first-child { box-shadow: none; }
   .rez-collect-suspect { box-shadow: inset 3px 0 0 var(--lx-down-fg); }
 }
+/* Alinan tahsilat: rezervasyona gore gruplu odemeler ve kalan (kullanici 17.12.2026) */
+.rez-collect-pays { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; }
+.rez-collect-pay { display: grid; grid-template-columns: 96px 110px 1fr; gap: 8px; font-size: 13px; color: var(--lx-text-2); }
+.rez-collect-pay strong { font-weight: 500; color: var(--lx-text); }
+.rez-collect-pay .rez-collect-warn { grid-column: 1 / -1; }
+.rez-collect-pay.rez-collect-suspect { box-shadow: inset 3px 0 0 var(--lx-down-fg); padding-left: 6px; }
+.rez-collect-remaining { font-weight: 500; color: var(--fox-expense); }
+.rez-collect-done { font-weight: 500; color: var(--fox-income); }
+.rez-collect-booking--suspect td:first-child { box-shadow: inset 3px 0 0 var(--lx-down-fg); }
+@media (max-width: 640px) {
+  .rez-collect-pay { grid-template-columns: auto auto 1fr; text-align: left; }
+  .rez-collect-booking--suspect td:first-child { box-shadow: none; }
+  .rez-collect-booking--suspect { box-shadow: inset 3px 0 0 var(--lx-down-fg); }
+}
