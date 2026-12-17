@@ -4968,6 +4968,11 @@ input[type="checkbox"], input[type="radio"] { min-width: 20px; min-height: 20px;
 .lex-btn { font: inherit; font-size: 14px; min-height: 36px; padding: 6px 14px; border-radius: 8px; cursor: pointer; background: transparent; color: var(--lx-text); border: 1px solid var(--lx-line); }
 .lex-btn:hover { border-color: var(--lx-text); }
 .lex-btn--inline { display: inline-block; margin-top: 8px; min-height: 32px; padding: 4px 10px; font-size: 13px; }
+/* Firsatlar (17.12.2026) */
+.opportunities-intro { margin: 0 0 8px; }
+.opportunities-summary { margin: 0 0 12px; color: var(--fox-info); }
+.opportunities-card .lex-table td:nth-child(2) .lex-cell__value { color: var(--fox-revenue); }
+.opportunities-card tr.opportunity-row-focus td { background: var(--lx-bg); outline: 1px solid var(--accent-blue); }
 
 .lex-select { display: block; width: 100%; margin-top: 8px; font: inherit; font-size: 14px; min-height: 36px; padding: 6px 8px; border-radius: 8px; color: var(--lx-text); background: var(--lx-bg); border: 1px solid var(--lx-line); }
 
@@ -5631,3 +5636,14 @@ button.pricing-day.is-booked:hover { background: var(--fox-info-bg); border-colo
 }
 .income-fx { margin-top: 12px; }
 .income-fx__table td strong { font-weight: 500; }
+/* Firsatlar telefonda: satir kart olur (tarih + fiyat ust satirda, dugmeler altta tam genislik). */
+@media (max-width: 640px) {
+  .opportunities-card .lex-table thead { display: none; }
+  .opportunities-card .lex-table, .opportunities-card .lex-table tbody, .opportunities-card .lex-table tr.lex-group, .opportunities-card .lex-table tr.lex-group th { display: block; width: 100%; }
+  .opportunities-card .lex-table tbody tr[data-task-id] { width: 100%; }
+  .opportunities-card .lex-table tbody tr[data-task-id] { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; border-bottom: 1px solid var(--lx-line); padding: 10px 0; }
+  .opportunities-card .lex-table tbody tr[data-task-id] td { display: block; border-bottom: 0; padding: 0; }
+  .opportunities-card .lex-table tbody tr[data-task-id] td:nth-child(2) { text-align: right; }
+  .opportunities-card .lex-table tbody tr[data-task-id] td:nth-child(3) { grid-column: 1 / -1; display: flex; gap: 8px; }
+  .opportunities-card .lex-table td:nth-child(3) .lex-btn--inline { flex: 1; min-height: 40px; }
+}

@@ -238,7 +238,7 @@
           event_key: anahtar('revenue_opportunity', gap.villaKey, gap.checkIn, gap.checkOut), domain: 'PRICING', severity: 'INFO',
           title: `Kazanç fırsatı: ${gap.villaName || mulkAdi(gap.villaKey)} ${gap.nights} gece boş`,
           message: `${trTarih(gap.checkIn)} – ${trTarih(gap.checkOut)} arası iki rezervasyon arasında boş. ${tutar}`,
-          deep_link: 'pricing', at: gap.checkIn
+          deep_link: 'opportunities', at: gap.checkIn
         });
       });
     }

@@ -4118,6 +4118,7 @@ function updateStepperLabels() {
 // (menu 9 kalem, ENVANTER 30.09.2026). Eslemesiz sayfada menude secim kalmaz.
 const TAB_MENU_PARENT = {
   guests: 'leads',
+  opportunities: 'leads',
   reports: 'finance',
   expenses: 'finance',
   housekeeping: 'operations',
@@ -4655,6 +4656,10 @@ function switchTab(tabId) {
     if (typeof showToast === 'function') showToast('Analiz satış verisini okuyabilen rollere açıktır.', 'error');
     return false;
   }
+  if (tabId === 'opportunities' && !canReadSalesRole(activeTenant?.role)) {
+    if (typeof showToast === 'function') showToast('Fırsatlar satış verisini okuyabilen rollere açıktır.', 'error');
+    return false;
+  }
   if (tabId === 'settings' && !canManageTenantRole(activeTenant?.role)) {
     if (typeof showToast === 'function') showToast('Ayarlar yalnızca işletme yönetim rollerine açıktır.', 'error');
     return false;
@@ -4683,6 +4688,7 @@ function switchTab(tabId) {
   if (tabId === 'operations') renderOperationsTab();
   if (tabId === 'staff-field') renderStaffFieldWork();
   if (tabId === 'guests') renderGuestsTab();
+  if (tabId === 'opportunities') renderOpportunitiesTab();
   if (tabId === 'pricing') renderPricingTab();
   if (tabId === 'pricing') renderPricingKpiStrip();
   if (tabId === 'settings') renderSettingsWorkspace();
@@ -5429,6 +5435,7 @@ const ACTIVE_RENDER_PLANS = {
   'tab-operations': ['renderOperationsTab'],
   'tab-staff-field': ['renderStaffFieldWork'],
   'tab-guests': ['renderGuestsTab'],
+  'tab-opportunities': ['renderOpportunitiesTab'],
   'tab-pricing': ['renderPricingTab', 'renderPricingKpiStrip'],
   // Gidisat radari, gelir projeksiyonu ve simulator kullanici karariyla kalkti
   // (ENVANTER Finans 28.09.2026); olu tab-dashboard da silindi (A1-G1).
@@ -16590,51 +16597,198 @@ function detectGapNights() {
 }
 
 function detectGapNightsNow() {
-  // Bos gece TEK tanimdir: fiyat takviminin bos gece kurali (L-308). Burada
-  // bir zamanlar ayri bir tanim vardi (1-4 gece, sabit %20, ozel gun ve taban
-  // yok); Bugun'un gelir firsati ve misafire giden "Durum/Hikaye" metni
-  // bayram gecesi icin takvimin onerdiginden binlerce lira dusuk fiyat
-  // yaziyordu. Simdi bosluk takvimin gapDates'i, firsat fiyati takvimin o
-  // gecelere onerdigi fiyat, liste fiyati ayni takvimin bos gece kurali
-  // olmadan fiyatidir. Takvim kurali kapaliysa firsat da yoktur.
-  // Gercek bosluk yoksa UYDURULMAZ; baz fiyat yoksa fiyat bilinmiyordur (3.6).
-  const gaps = [];
+  return detectSalesOpportunities().filter(item => item.kind === 'GAP');
+}
+
+// Firsatlar (kullanici 17.12.2026: "o tarihlerde fırsatlar oluştursak"). Iki tur:
+//  GAP         iki rezervasyon arasindaki bosluk. Bos gece TEK tanimdir: fiyat
+//              takviminin bos gece kurali (L-308; varsayilan en cok 3 gece, kullanici
+//              17.12.2026'da 2'den 3'e cikardi). Bir zamanlar burada ayri bir tanim
+//              vardi (1-4 gece, sabit %20, ozel gun ve taban yok); Bugun'un gelir
+//              firsati bayram gecesi icin takvimin onerdiginden binlerce lira dusuk
+//              fiyat yaziyordu.
+//  LAST_MINUTE onumuzdeki 14 gunde bos kalan, bosluk sayilmayan geceler.
+// Firsat fiyati takvimin o gecelere onerdigi fiyat; normal fiyat ayni takvimin bos
+// gece ve son dakika indirimi olmadan fiyatidir. Takvim kurali kapaliysa bos gece
+// firsati da yoktur. Gercek bosluk yoksa UYDURULMAZ; baz fiyat yoksa fiyat
+// bilinmiyordur (3.6). Minimum gece kuralina takilan aralik satilamaz (KF-6).
+const OPPORTUNITY_LAST_MINUTE_DAYS = 14;
+const OPPORTUNITY_KIND_LABELS = Object.freeze({ GAP: 'İki rezervasyon arası', LAST_MINUTE: 'Son dakika' });
+
+function detectSalesOpportunities() {
+  const memo = typeof renderPassMemo !== 'undefined' ? renderPassMemo : null;
+  if (memo && memo.has('salesOpportunities')) return memo.get('salesOpportunities').slice();
+  const result = detectSalesOpportunitiesNow();
+  if (memo) memo.set('salesOpportunities', result);
+  return result.slice();
+}
+
+function detectSalesOpportunitiesNow() {
+  const items = [];
   const today = getTodayStr();
   pricingActiveProperties().forEach(entry => {
     const takvim = computePricingCalendar(entry, today);
-    const bosGunler = (takvim.suggestions.gapDates || []).slice().sort();
-    if (!bosGunler.length) return;
-    const kuralsiz = computePricingCalendar(entry, today, undefined, rules => ({ ...rules, gapNight: { ...(rules.gapNight || {}), enabled: false } }));
-    const fiyat = new Map(takvim.suggestions.days.map(d => [d.date, d.price]));
+    const gunler = takvim.suggestions.days || [];
+    const bosluk = new Set(takvim.suggestions.gapDates || []);
+    const sonDakika = gunler.slice(0, OPPORTUNITY_LAST_MINUTE_DAYS)
+      .filter(d => d.status === 'OPEN' && !bosluk.has(d.date)).map(d => d.date);
+    if (!bosluk.size && !sonDakika.length) return;
+    const kuralsiz = computePricingCalendar(entry, today, undefined, rules => ({
+      ...rules,
+      gapNight: { ...(rules.gapNight || {}), enabled: false },
+      lastMinute: { ...(rules.lastMinute || {}), enabled: false }
+    }));
+    const fiyat = new Map(gunler.map(d => [d.date, d.price]));
     const listeFiyati = new Map(kuralsiz.suggestions.days.map(d => [d.date, d.price]));
-    const gruplar = [];
-    bosGunler.forEach(gun => {
-      const son = gruplar[gruplar.length - 1];
-      if (son && addDaysToDateKey(son[son.length - 1], 1) === gun) son.push(gun);
-      else gruplar.push([gun]);
-    });
-    gruplar.forEach(geceler => {
-      // Minimum gece kuralina takilan bosluk satilamaz (KF-6); firsat degildir.
-      if (minStayBlockMessage(entry.key, geceler[0], addDaysToDateKey(geceler[geceler.length - 1], 1))) return;
+    const ozelGun = new Map();
+    gunler.forEach(d => (d.reasons || []).forEach(r => { if (r.code === 'SPECIAL_DAY' && r.label) ozelGun.set(d.date, r.label); }));
+    const grupla = liste => {
+      const gruplar = [];
+      liste.slice().sort().forEach(gun => {
+        const son = gruplar[gruplar.length - 1];
+        if (son && addDaysToDateKey(son[son.length - 1], 1) === gun) son.push(gun);
+        else gruplar.push([gun]);
+      });
+      return gruplar;
+    };
+    [['GAP', [...bosluk]], ['LAST_MINUTE', sonDakika]].forEach(([kind, liste]) => grupla(liste).forEach(geceler => {
+      const checkIn = geceler[0];
+      const checkOut = addDaysToDateKey(geceler[geceler.length - 1], 1);
+      if (minStayBlockMessage(entry.key, checkIn, checkOut)) return;
       const topla = harita => geceler.every(g => Number.isFinite(harita.get(g)))
         ? geceler.reduce((sum, g) => sum + harita.get(g), 0) : null;
       const discountTotal = topla(fiyat);
       const regularTotal = topla(listeFiyati);
       const fiyatBiliniyor = discountTotal !== null && regularTotal !== null && regularTotal > 0;
-      gaps.push({
+      items.push({
+        kind,
+        entity: `${kind === 'GAP' ? 'gap' : 'last'}-${checkIn}-${entry.key}`,
         villaKey: entry.key,
         villaName: entry.property.name || entry.key,
-        checkIn: geceler[0],
-        checkOut: addDaysToDateKey(geceler[geceler.length - 1], 1),
+        checkIn,
+        checkOut,
         nights: geceler.length,
+        specialDays: [...new Set(geceler.map(g => ozelGun.get(g)).filter(Boolean))],
         regularPrice: fiyatBiliniyor ? regularTotal : null,
         discountPrice: fiyatBiliniyor ? discountTotal : null,
         discountPct: fiyatBiliniyor ? Math.round((1 - discountTotal / regularTotal) * 100) : null
       });
+    }));
+  });
+  items.sort((x, y) => String(x.checkIn).localeCompare(String(y.checkIn)) || String(x.villaName).localeCompare(String(y.villaName), 'tr'));
+  return items;
+}
+
+function findSalesOpportunity(entity) {
+  return detectSalesOpportunities().find(item => item.entity === entity) || null;
+}
+
+let opportunitiesFocusEntity = null;
+const opportunityMoney = value => `₺${Math.round(Number(value)).toLocaleString('tr-TR')}`;
+
+// Firsatlar sayfasi (Misafirler ve Satis'in ucuncu alt gorunumu). Satir = bir bosluk;
+// Lex tablosu: Tarih · Fiyat · Ne yapilir. "Fiyati takvime yaz" mevcut bos gece onayini
+// acar (yalniz yonetim + satis yazma); ChatGPT dugmesi kampanya istemini hazirlar.
+function renderOpportunitiesTab() {
+  const host = typeof document !== 'undefined' ? document.getElementById('opportunitiesBody') : null;
+  if (!host) return;
+  const role = activeTenant?.role;
+  if (!canReadSalesRole(role)) {
+    host.innerHTML = '<p class="sub-text">Fırsatlar satış verisini okuyabilen rollere açıktır.</p>';
+    return;
+  }
+  const L = getLexUiApi();
+  const items = detectSalesOpportunities();
+  const yazabilir = canWriteSalesRole(role) && canManageTenantRole(role);
+  const geceToplam = items.reduce((sum, item) => sum + item.nights, 0);
+  const fiyatli = items.filter(item => item.discountPrice !== null);
+  const ozet = items.length
+    ? `<p class="opportunities-summary"><strong>${items.length} fırsat</strong> · ${geceToplam} boş gece${fiyatli.length ? ` · önerilen fiyatlarla toplam ${opportunityMoney(fiyatli.reduce((sum, item) => sum + item.discountPrice, 0))}${fiyatli.length < items.length ? ' (fiyatı bilinenler)' : ''}` : ''}</p>`
+    : '';
+  const kurallar = canManageTenantRole(role)
+    ? ` <button type="button" class="lex-link-inline" data-onclick="goTo('pricing:rules')">Boş gece ve son dakika kurallarını değiştir</button>`
+    : '';
+  const aciklama = `<p class="sub-text opportunities-intro">İki rezervasyon arasında kalan kısa boşluklar ve önümüzdeki ${OPPORTUNITY_LAST_MINUTE_DAYS} günde boş kalan geceler. Fiyat, fiyat takviminin o geceler için önerdiği fiyattır.${kurallar}</p>`;
+  const rows = [];
+  let sonMulk = null;
+  items.slice().sort((x, y) => String(x.villaName).localeCompare(String(y.villaName), 'tr') || String(x.checkIn).localeCompare(String(y.checkIn))).forEach(item => {
+    if (item.villaKey !== sonMulk) {
+      sonMulk = item.villaKey;
+      const adet = items.filter(x => x.villaKey === item.villaKey).length;
+      rows.push({ group: item.villaName, groupSub: `${adet} fırsat` });
+    }
+    const fiyatVar = item.discountPrice !== null;
+    const altSatir = fiyatVar
+      ? (item.discountPct > 0 ? `normal ${opportunityMoney(item.regularPrice)} · −%${item.discountPct}` : `gecelik ort. ${opportunityMoney(item.discountPrice / item.nights)}`)
+      : 'Baz fiyat girilmemiş';
+    const dugmeler = [
+      yazabilir && fiyatVar ? `<button type="button" class="lex-btn lex-btn--inline" data-onclick="applyOpportunityPrice(decodeURIComponent('${encodeActionArg(item.entity)}'))">Fiyatı takvime yaz</button>` : '',
+      `<button type="button" class="lex-btn lex-btn--inline" data-onclick="openOpportunityCampaign(decodeURIComponent('${encodeActionArg(item.entity)}'))">ChatGPT'ye kampanya yazdır</button>`
+    ].filter(Boolean).join(' ');
+    rows.push({
+      id: item.entity,
+      date: item.checkIn,
+      c1: `${formatShortDate(item.checkIn)} – ${formatShortDate(item.checkOut)}`,
+      c1sub: [`${item.nights} gece`, OPPORTUNITY_KIND_LABELS[item.kind], ...item.specialDays].join(' · '),
+      c2: fiyatVar ? opportunityMoney(item.discountPrice) : '—',
+      c2sub: altSatir,
+      tone: null, tag: '', reason: '',
+      c3extraHtml: dugmeler
     });
   });
-  gaps.sort((x, y) => String(x.checkIn).localeCompare(String(y.checkIn)));
-  return gaps;
+  const tablo = L && L.tableHtml
+    ? L.tableHtml({ head: ['Tarih', 'Fiyat', 'Ne yapılır'], rows, empty: 'Şu an fırsat yok: iki rezervasyon arasında kısa boşluk ve önümüzdeki 14 günde boş gece bulunmuyor.', caption: 'Satış fırsatları' })
+    : '';
+  host.innerHTML = aciklama + ozet + tablo;
+  if (opportunitiesFocusEntity) {
+    const hedef = Array.from(host.querySelectorAll('[data-task-id]')).find(el => el.getAttribute('data-task-id') === opportunitiesFocusEntity);
+    opportunitiesFocusEntity = null;
+    if (hedef) {
+      hedef.classList.add('opportunity-row-focus');
+      if (typeof hedef.scrollIntoView === 'function') hedef.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => hedef.classList.remove('opportunity-row-focus'), 2500);
+    }
+  }
+}
+
+function openOpportunitiesPage(entity = null) {
+  opportunitiesFocusEntity = entity || null;
+  return switchTab('opportunities');
+}
+
+function applyOpportunityPrice(entity) {
+  return handleQuickActionTrigger('APPLY_GAP_DISCOUNT', entity);
+}
+
+function opportunityChatGptContext(item) {
+  const property = appData?.villas?.[item.villaKey] || {};
+  const gun = date => {
+    const ad = new Date(date + 'T00:00:00Z').toLocaleDateString('tr-TR', { weekday: 'long', timeZone: 'UTC' });
+    return `${formatTrDate(date, false)} ${ad}`;
+  };
+  return {
+    property: { name: property.name || item.villaName, locationText: property.locationText || property.location_text, capacity: property.capacity, amenities: Array.isArray(property.amenities) ? property.amenities : [] },
+    opportunity: {
+      kind: item.kind, checkIn: item.checkIn, checkOut: item.checkOut, checkInText: gun(item.checkIn), checkOutText: gun(item.checkOut),
+      nights: item.nights, price: item.discountPrice, regularPrice: item.regularPrice, specialDays: item.specialDays
+    }
+  };
+}
+
+function openOpportunityCampaign(entity) {
+  const item = findSalesOpportunity(entity);
+  if (!item) {
+    showToast('Bu fırsat artık yok: aralık dolmuş ya da kurallar değişmiş olabilir.', 'error');
+    renderOpportunitiesTab();
+    return false;
+  }
+  const katalog = ChatGptPromptEngine.listKinds().find(x => x.kind === 'OPPORTUNITY_CAMPAIGN');
+  return openChatGptQuestionModal({
+    kind: 'OPPORTUNITY_CAMPAIGN',
+    scope: `Fırsat · ${item.villaName} · ${formatShortDate(item.checkIn)} – ${formatShortDate(item.checkOut)}`,
+    questions: katalog.questions.map(q => q.text),
+    context: opportunityChatGptContext(item)
+  });
 }
 
 // -------------------------------------------------------------
@@ -19495,13 +19649,13 @@ function todayTeamFilter() {
   return todayTeams ? { teams: todayTeams } : {};
 }
 
-// Gorev satiri: ilgili ekrana, mumkunse ilgili kayda gider. Bos gece satirinda
-// satis yazabilen rol icin mevcut "bos gece fiyati" onayi acilir (takvime yazar).
+// Gorev satiri: ilgili ekrana, mumkunse ilgili kayda gider. Bos gece satiri
+// Firsatlar sayfasini o satir isaretli acar (17.12.2026; fiyati oradan yazar).
 function openTeamTask(taskId) {
   const task = todayLastTasks.find(t => t.id === taskId);
   if (!task) return false;
-  if (task.type === 'GAP_NIGHT' && canWriteSalesRole(activeTenant?.role) && canManageTenantRole(activeTenant?.role)) {
-    handleQuickActionTrigger('APPLY_GAP_DISCOUNT', task.entity);
+  if (task.type === 'GAP_NIGHT') {
+    openOpportunitiesPage(task.entity || null);
     return true;
   }
   openTabFromDeepLink(task.target, task.entity || null);
@@ -20124,7 +20278,7 @@ async function executeCanonicalAiAction(action, services = {}) {
 }
 
 function resolveGapDiscountAction(entityId, gaps = [], villas = {}) {
-  const gap = gaps.find(item => `gap-${item.checkIn}-${item.villaKey}` === entityId);
+  const gap = gaps.find(item => (item.entity || `gap-${item.checkIn}-${item.villaKey}`) === entityId);
   const propertyId = gap && (villas?.[gap.villaKey]?.id || (isUUID(gap.villaKey) ? gap.villaKey : null));
   const nights = Number(gap?.nights);
   const total = Number(gap?.discountPrice);
@@ -25667,12 +25821,12 @@ async function runCommandCenterAction(actionType, entityId, options = {}) {
 
 async function handleQuickActionTrigger(actionType, entityId) {
   if (actionType === 'APPLY_GAP_DISCOUNT') {
-    const action = resolveGapDiscountAction(entityId, detectGapNights(), appData?.villas || {});
+    const action = resolveGapDiscountAction(entityId, detectSalesOpportunities(), appData?.villas || {});
     if (!action) {
       if (typeof showToast === 'function') {
         showToast('İndirim uygulanmadı: doğrulanmış mülk veya fiyat bilgisi eksik.', 'error');
       }
-      openTabFromDeepLink('pricing', entityId);
+      openOpportunitiesPage(entityId);
       return false;
     }
     openAiActionConfirmModal({
@@ -26219,6 +26373,10 @@ if (typeof module !== 'undefined' && module.exports) {
     syncGoalMarginFromProfit,
     propertyProfitView,
     detectGapNights,
+    detectSalesOpportunities,
+    renderOpportunitiesTab,
+    openOpportunityCampaign,
+    opportunityChatGptContext,
     renderSettingsTemplates,
     openPageReport,
     refreshPropertyReport,

@@ -45,7 +45,7 @@
     DEPARTURE: { label: 'Çıkış (teslim alma)', team: 'OPERATIONS', gate: 'sales', target: 'reservations' },
     MAINTENANCE_OPEN: { label: 'Açık arıza', team: 'OPERATIONS', gate: 'operations', target: 'maintenance' },
     LEAD_FOLLOW_UP: { label: 'Talep takibi', team: 'SALES', gate: 'sales', target: 'leads' },
-    GAP_NIGHT: { label: 'Boş gece satışı', team: 'SALES', gate: 'sales', target: 'pricing' },
+    GAP_NIGHT: { label: 'Boş gece satışı', team: 'SALES', gate: 'sales', target: 'opportunities' },
     PRICE_APPROVAL: { label: 'Onay bekleyen fiyat', team: 'SALES', gate: 'sales', target: 'pricing' },
     CAMPAIGN_ENDED: { label: 'Süresi biten kampanya', team: 'MARKETING', gate: 'manage', target: 'marketing' },
     CLEANING_DEBT: { label: 'Ödenmemiş temizlik borcu', team: 'FINANCE', gate: 'ledger', target: 'housekeeping' },
@@ -222,7 +222,7 @@
       push('GAP_NIGHT', {
         id: `gap:${g.villaKey}:${g.checkIn}`, entity: `gap-${g.checkIn}-${g.villaKey}`, villa: g.villaKey || null, date: g.checkIn,
         value: `${shortDate(g.checkIn)}–${shortDate(g.checkOut)} · ${g.villaName || villaName(g.villaKey)}`,
-        tag: 'DO', reason: 'İki rezervasyon arasında boş gece; satışa açın'
+        tag: 'DO', reason: `İki rezervasyon arasında ${Number(g.nights) > 0 ? `${g.nights} gece` : 'boş gece'}; Fırsatlar'dan satışa açın`
       });
     });
 

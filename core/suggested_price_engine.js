@@ -7,7 +7,7 @@
   const DEFAULTS = {
     weekend: { enabled: true, pct: 25, nights: [5, 6] }, specialDay: { enabled: true, pct: 40 },
     demand: { enabled: true, pct: 10 }, lastMinute: { enabled: true, pct: -10, withinDays: 7 },
-    gapNight: { enabled: true, pct: -15, maxGap: 2 }
+    gapNight: { enabled: true, pct: -15, maxGap: 3 }
   };
   const missing = value => value === undefined || value === null || value === '' || !Number.isFinite(Number(value));
   const parse = value => /^\d{4}-\d{2}-\d{2}$/.test(value || '') ? Date.parse(value + 'T00:00:00Z') : NaN;
