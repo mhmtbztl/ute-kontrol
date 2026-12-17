@@ -46,7 +46,7 @@ check(
 check(
   indexSource.includes('id="tab-marketing"')
     && indexSource.includes('id="marketingWorkspaceContent"')
-    && /src="core\/marketing_ui\.js\?v=[a-f0-9]{8}"/.test(indexSource),
+    && /const MARKETING_UI_URL = 'core\/marketing_ui\.js\?v=[a-f0-9]{8}'/.test(appSource),
   'Dogrulanabilir modern pazarlama calisma alani korunmali'
 );
 
