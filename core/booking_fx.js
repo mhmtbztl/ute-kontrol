@@ -83,8 +83,49 @@
       overpaid: due === null ? 0 : round2(Math.max(0, collected - due)),
       collectedTl,
       remainingTl: remaining === null ? null : toTl(remaining, rate),
-      fxDiff: round2(collectedTl - toTl(collected, rate))
+      // Odeme odeme toplanir (paymentFxDiff): Finans'taki donem toplamiyla kurusu kurusuna ayni.
+      fxDiff: round2((payments || []).reduce((t, p) => t + paymentFxDiff(p, fx), 0))
     };
+  }
+
+  /**
+   * Tek odemenin kur farki (Asama 3, kullanici 17.12.2026). Fark odeme gununde
+   * gerceklesir: odemenin TL'si − ayni dovizin rezervasyon kurundaki TL'si.
+   * TL odeme ya da rezervasyondan farkli dovizle odeme fark uretmez (collection ile ayni kural).
+   */
+  function paymentFxDiff(payment, fx) {
+    if (!payment || !fx || !(Number(fx.rate) > 0)) return 0;
+    const cur = String(fx.currency).toUpperCase();
+    const orig = Number(payment.original_amount);
+    if (String(payment.currency || '').toUpperCase() !== cur || !(orig > 0)) return 0;
+    return round2((Number(payment.amount) || 0) - toTl(orig, Number(fx.rate)));
+  }
+
+  /**
+   * Donemin kur farki: odeme tarihine (paid_on) gore secilen dovizli odemelerin
+   * farklari. Kazanc ve kayip ayri toplanir; ciroya ve kara girmez.
+   * Rezervasyonu ya da rezervasyon kuru bulunamayan dovizli odemede fark uydurulmaz, ayri sayilir.
+   */
+  function periodFxDiff(payments, bookings, from, to) {
+    const byId = new Map();
+    (bookings || []).forEach(b => { if (b && b.id != null) byId.set(String(b.id), b); });
+    let gain = 0, loss = 0, unknown = 0;
+    const items = [];
+    (payments || []).forEach(p => {
+      const date = String((p && p.paid_on) || '');
+      if (!date || (from && date < from) || (to && date > to)) return;
+      if (!isForeign(p.currency) || !(Number(p.original_amount) > 0)) return;
+      const booking = byId.get(String(p.booking_id)) || null;
+      const fx = booking ? bookingFxOf(booking) : null;
+      if (!fx) { unknown += 1; return; }
+      const diff = paymentFxDiff(p, fx);
+      if (diff > 0) gain += diff; else loss += diff;
+      items.push({ payment: p, booking, currency: String(p.currency).toUpperCase(), original: Number(p.original_amount),
+        paymentRate: Number(p.fx_rate) || null, bookingRate: Number(fx.rate), amount: Number(p.amount) || 0, diff });
+    });
+    items.sort((a, b) => String(a.payment.paid_on).localeCompare(String(b.payment.paid_on)));
+    gain = round2(gain); loss = round2(loss);
+    return { total: round2(gain + loss), gain, loss, count: items.length, unknown, items };
   }
 
   function format(amount, currency) {
@@ -98,5 +139,5 @@
     return Number(rate).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
   }
 
-  return { CURRENCIES, FOREIGN, SYMBOLS, isForeign, parseRate, toTl, round2, scaleFinanceInput, bookingFxOf, collection, format, formatRate };
+  return { CURRENCIES, FOREIGN, SYMBOLS, isForeign, parseRate, toTl, round2, scaleFinanceInput, bookingFxOf, collection, paymentFxDiff, periodFxDiff, format, formatRate };
 });

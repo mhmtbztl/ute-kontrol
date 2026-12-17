@@ -87,6 +87,34 @@ test('X8 bicim: doviz sembolu ve TL', () => {
   assert.equal(Fx.format(null, 'EUR'), '—');
 });
 
+test('X9 tek odemenin kur farki: odeme TL\'si − rezervasyon kurundaki karsiligi', () => {
+  const fx = { currency: 'EUR', rate: 36 };
+  assert.equal(Fx.paymentFxDiff({ currency: 'EUR', original_amount: 500, amount: 18500 }, fx), 500);
+  assert.equal(Fx.paymentFxDiff({ currency: 'EUR', original_amount: 100, amount: 3550 }, fx), -50);
+  assert.equal(Fx.paymentFxDiff({ amount: 1000 }, fx), 0, 'TL odeme fark uretmez');
+  assert.equal(Fx.paymentFxDiff({ currency: 'USD', original_amount: 10, amount: 340 }, fx), 0, 'farkli doviz fark uretmez');
+});
+
+test('X10 donem kur farki odeme tarihine gore; toplam = rezervasyon duzeyindeki fark', () => {
+  const b = { id: 'b1', financialDetails: { input: { fx: { currency: 'EUR', rate: 36, due: 1000 } } } };
+  const odemeler = [
+    { booking_id: 'b1', paid_on: '2026-11-30', currency: 'EUR', original_amount: 200, amount: 7400 },
+    { booking_id: 'b1', paid_on: '2026-12-02', currency: 'EUR', original_amount: 500, amount: 18500 },
+    { booking_id: 'b1', paid_on: '2026-12-05', currency: 'EUR', original_amount: 100, amount: 3550 },
+    { booking_id: 'b1', paid_on: '2026-12-05', amount: 1000 }
+  ];
+  const d = Fx.periodFxDiff(odemeler, [b], '2026-12-01', '2026-12-31');
+  assert.deepEqual([d.total, d.gain, d.loss, d.count, d.unknown], [450, 500, -50, 2, 0]);
+  const hepsi = Fx.periodFxDiff(odemeler, [b], null, null);
+  assert.equal(hepsi.total, Fx.collection(b.financialDetails.input.fx, odemeler, false).fxDiff, 'donemler toplami rezervasyon farkina esit');
+});
+
+test('X11 rezervasyonu ya da kuru bulunamayan dovizli odemede fark uydurulmaz', () => {
+  const d = Fx.periodFxDiff([{ booking_id: 'yok', paid_on: '2026-12-02', currency: 'EUR', original_amount: 10, amount: 370 },
+    { booking_id: 'tl', paid_on: '2026-12-02', currency: 'EUR', original_amount: 10, amount: 370 }], [{ id: 'tl' }], '2026-12-01', '2026-12-31');
+  assert.deepEqual([d.total, d.count, d.unknown], [0, 0, 2]);
+});
+
 // --- Form (sahte DOM) -------------------------------------------------------
 function loadForm(lookup) {
   const els = {};

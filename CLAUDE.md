@@ -310,7 +310,17 @@ tahsilat formu **ödeme gününün** kurunu kendisi doldurur (tarih değişince 
 tarihliyse o günün kurunu kullanır; elle yazılan kur ezilmez, kayıtlı rezervasyonun kuru TCMB ile değişmez, başka dövize geçince eski kur
 taşınmaz. Kur bulunamazsa alan boş kalır ve elle yazılır (uydurulmaz); tablo yoksa (`PGRST205`) istemci sessizce elle girişe, worker 0 ile
 çıkar. Ağı `tcmb_rates_tests`, `booking_fx_tests` A1–A6, `phase137_fx_rates_live_tests` (worker gerçek TCMB'ye karşı test projesine yazar),
-`npm run test:browser:fx` 39 kontrol.
+`npm run test:browser:fx` 39 kontrol. **phase135 ve phase137 17 Aralık 2026'da kullanıcı tarafından üretime uygulandı; üretimde
+doğrulandı** (`production:readiness` BAŞARILI, `schema_migrations` 135 ve 137); aynı gün `days=400` ile ilk doldurma: 819 kur satırı.
+
+**Dövizli rezervasyon, Aşama 3 — dönem kur farkı (kullanıcı 17.12.2026, göç yok).** Kur farkı **ödeme gününde gerçekleşir**: dövizli
+ödemenin TL'si − aynı dövizin rezervasyon kurundaki TL'si (`BookingFx.paymentFxDiff`; TL ödeme ya da farklı dövizle ödeme fark üretmez).
+Dönem toplamı `BookingFx.periodFxDiff` ödeme tarihine (`paid_on`) göre seçer, kazanç ve kayıp ayrı; rezervasyonu ya da rezervasyon kuru
+bulunamayan dövizli ödemede fark uydurulmaz, sayısı notta yazar. Rezervasyon panelindeki fark (`collection().fxDiff`) aynı fonksiyonun
+toplamıdır (eskiden TL ödemeyi dövize çevirip geri çevirdiği için kuruş sapıyordu). Finans → Gelirler'de "Alınan tahsilatlar"ın altında
+"Kur farkı" (`renderIncomeFxDiff`, aynı mülk süzgeci ve rol kapısı; dövizli ödeme yoksa gizli): net · kazanç · kayıp ve ödeme ödeme
+tablo (misafir rezervasyonu açar). **Ciroya, toplam gelire ve kâra girmez** (defter rezervasyonun TL tutarını kullanır). Ağı
+`booking_fx_tests` X9–X11, `ui_consistency_tests` TY13a–d, `npm run test:browser:fx` 42 kontrol.
 
 **Finans hedefleri ve toplu kapanış (kullanıcı 16.12.2026, göç yok).** Finans kartları kayıtlı hedefi kendi satırında yazar
 (ciro, net kâr, gider tavanı, ADR, doluluk + RevPAR; `renderFinanceTargetLines`); hedef yoksa satır gizlidir. Ciro hedefi dönem
