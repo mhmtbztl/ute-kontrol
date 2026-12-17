@@ -9073,6 +9073,12 @@ async function refreshBookingPaymentFxRate() {
   const el = typeof document !== 'undefined' ? document.getElementById('bookingPaymentFxRate') : null;
   if (!el || el.dataset.manual === '1') return false;
   const tarih = document.getElementById('bookingPaymentDate')?.value || '';
+  const src0 = document.getElementById('bookingPaymentFxSource');
+  if (!tarih) {
+    el.value = String(el.dataset.bookingRate || el.value);
+    if (src0) src0.textContent = 'Rezervasyon kuru. Ödeme tarihini seçince o günün TCMB kuru gelir.';
+    return true;
+  }
   const r = await lookupTcmbRate(el.dataset.currency, tarih);
   if (el.dataset.manual === '1') return false; // beklerken elle yazildi
   const src = document.getElementById('bookingPaymentFxSource');
