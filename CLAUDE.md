@@ -281,7 +281,7 @@ eskiden form panelin arkasında kalıyordu); takvim kutusu ve liste satırı pan
 
 **Dövizli rezervasyon, Aşama 1 (kullanıcı 16.12.2026, phase133 + phase135).** Defter **TL kalır**: rezervasyonun TL tutarları
 bugünkü alanlardadır (ciro, kâr, hedef, ay kapanışı, Analiz değişmez). Formda para birimi (TRY/EUR/USD/GBP) ve kur seçilir; kur
-**uydurulmaz** (boşsa kayıt durur, otomatik TCMB kuru Aşama 2). Kayıtta form girdisi kurla TL'ye çevrilir (`BookingFx.scaleFinanceInput`;
+**uydurulmaz** (boşsa kayıt durur; TCMB kuru Aşama 2'de kendiliğinden gelir). Kayıtta form girdisi kurla TL'ye çevrilir (`BookingFx.scaleFinanceInput`;
 temizlik maliyeti TL girilir, çevrilmez), döviz girdisi `financial_details.input.fx` = `{currency, rate, rateDate, due, input}` içinde
 durur — `bookings`'e sütun yok. Kur tarihi giriş günüdür, düzenlemede kur değişmedikçe korunur. Tahsilat: `booking_payments`
 `currency`/`original_amount`/`fx_rate` (üçü ya hep ya hiç; `amount` = round(döviz × kur, 2) TL). **Kalan döviz üzerinden** hesaplanır
@@ -300,6 +300,17 @@ düzenlenmez. 0 satır dönen güncelleme "kaydedildi" demez. Yönteme göre da�
 "Alınan tahsilatlar" (ödeme tarihine göre, mülk süzgeci rezervasyonun mülkü; satış okuyamayan rolde gizli) bunu okur. Rezervasyon
 listesi sıralaması `rezSortSelect` (önerilen · giriş tarihi · ciro; ciro tablodaki dönem payı, iptal sonda). Ağı
 `ui_consistency_tests` TY1–TY12, SR1–SR5.
+**Dövizli rezervasyon, Aşama 2 — TCMB kuru (kullanıcı 16.12.2026: "internetten çekemez miyiz? hesaba yattığındaki kurla", phase137).**
+Tarayıcı TCMB'ye bağlanamaz (CSP `connect-src` yalnız Supabase, TCMB CORS vermez): `scripts/fx_rates_worker.js` (`npm run fx:sync`,
+`.github/workflows/fx-rates.yml`, hafta içi 12:45 ve 15:15 UTC, elle tetiklemede `days` 1–800, ilk doldurma 400) TCMB günlük bültenini
+(`core/tcmb_rates.js` ayrıştırır) service_role ile `public.fx_rates`'e yazar; tablo işletmeye ait değildir (tenant_id yok, sıfırlama/yedek
+listesine girmez), oturumlu kullanıcı okur, yazamaz, anon okuyamaz. Kur türü **TCMB döviz alış** (ForexBuying). Tarih için kullanılan bülten:
+o gün ya da en fazla 10 gün önceki en yeni bülten (hafta sonu/tatil), ekranda bülten tarihiyle yazar. Rezervasyon formu giriş gününün kurunu,
+tahsilat formu **ödeme gününün** kurunu kendisi doldurur (tarih değişince yenilenir), formdaki ilk tahsilat rezervasyon gününden farklı
+tarihliyse o günün kurunu kullanır; elle yazılan kur ezilmez, kayıtlı rezervasyonun kuru TCMB ile değişmez, başka dövize geçince eski kur
+taşınmaz. Kur bulunamazsa alan boş kalır ve elle yazılır (uydurulmaz); tablo yoksa (`PGRST205`) istemci sessizce elle girişe, worker 0 ile
+çıkar. Ağı `tcmb_rates_tests`, `booking_fx_tests` A1–A6, `phase137_fx_rates_live_tests` (worker gerçek TCMB'ye karşı test projesine yazar),
+`npm run test:browser:fx` 39 kontrol.
 
 **Finans hedefleri ve toplu kapanış (kullanıcı 16.12.2026, göç yok).** Finans kartları kayıtlı hedefi kendi satırında yazar
 (ciro, net kâr, gider tavanı, ADR, doluluk + RevPAR; `renderFinanceTargetLines`); hedef yoksa satır gizlidir. Ciro hedefi dönem

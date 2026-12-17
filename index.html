@@ -2486,7 +2486,8 @@
               </div>
               <div class="booking-currency-field" id="resFxRateGroup" hidden>
                 <label for="resFxRate">Kur: 1 <span class="res-cur-code">EUR</span> = kaç TL</label>
-                <input type="text" id="resFxRate" inputmode="decimal" autocomplete="off" maxlength="12" placeholder="Örn: 36,85" data-oninput="calculateLivePreview()">
+                <input type="text" id="resFxRate" inputmode="decimal" autocomplete="off" maxlength="12" placeholder="Örn: 36,85" data-oninput="handleBookingFxRateInput()">
+                <small id="resFxRateSource" class="field-note" role="status"></small>
               </div>
             </div>
             <small id="resFxNote" class="field-note" role="status" hidden></small>
@@ -3710,10 +3711,10 @@
   <script src="core/mobile_shell.js?v=8979ea0a"></script>
   <script src="core/notification_feed.js?v=941306f6"></script>
   <script src="core/command_search.js?v=1b9dbcc9"></script>
-  <script src="core/action_dispatch.js?v=7f3d327c"></script>
+  <script src="core/action_dispatch.js?v=d9d0a53c"></script>
   <script src="core/booking_finance.js?v=08717440"></script>
   <script src="core/booking_fx.js?v=dc7ea127"></script>
-  <script src="core/booking_finance_ui.js?v=07f5d5b2"></script>
+  <script src="core/booking_finance_ui.js?v=66e91db7"></script>
   <script src="core/permission_matrix.js?v=e3a3cef2"></script>
   <script src="core/tenant_backup_export.js?v=7e165d00"></script>
   <script src="core/ui_dialog.js?v=ba104c37"></script>
@@ -3721,7 +3722,7 @@
   <script src="core/lex_ui.js?v=d7b70a28"></script>
   <script src="core/color_picker.js?v=8457ca4c"></script>
   <script src="core/task_page.js?v=83a423dc"></script>
-  <script src="app.js?v=716f6eae"></script>
+  <script src="app.js?v=bafff0d9"></script>
   <script src="core/property_analysis_context_ui.js?v=cac26629"></script>
 </body>
 </html>

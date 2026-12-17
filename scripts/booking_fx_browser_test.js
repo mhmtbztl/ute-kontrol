@@ -1,7 +1,8 @@
 /** Dovizli rezervasyon (phase133, kullanici 16.12.2026) — gercek Chrome, yerel fixture.
  *  Masaustu 1280 ve telefon 390: EUR secilir, kur 36,85, net 1.200 € + 'Odeme aldim' 500 € tek istekte;
  *  defter TL (44.220), odeme TL 18.425 + doviz alanlari; liste/panel kalan 700 €; ikinci odeme 37,90 kurla
- *  -> kalan 0 €, kur farki +735 TL ayri satir (ciro degismez); duzenleme doviz rakamlariyla acilir. */
+ *  -> kalan 0 €, kur farki +735 TL ayri satir (ciro degismez); duzenleme doviz rakamlariyla acilir.
+ *  Asama 2: kur TCMB tablosundan (fx_rates, sahte) kendiliginden gelir; tahsilatta odeme gununun kuru. */
 'use strict';
 const fs = require('fs'); const path = require('path'); const crypto = require('crypto');
 const { chromium } = require('playwright-core');
@@ -20,7 +21,8 @@ const check = (c, n, d) => c ? (pass++, console.log('[PASS] ' + n)) : (fail++, c
       const errs = [];
       page.on('pageerror', e => errs.push(e.message));
       page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
-      const payStore = []; let rpcBody = null; const inserts = [];
+      const payStore = []; let rpcBody = null; const inserts = []; const fxQueries = [];
+      let fxEski = null;
       await page.route('**/rest/v1/**', async route => {
         const url = route.request().url(); const method = route.request().method();
         if (url.includes('rpc/save_booking_finance_with_payment')) {
@@ -29,12 +31,21 @@ const check = (c, n, d) => c ? (pass++, console.log('[PASS] ' + n)) : (fail++, c
           if (!payStore.some(p => p.id === rpcBody.p_payment.id)) payStore.push({ ...rpcBody.p_payment, booking_id: row.id, created_at: new Date().toISOString() });
           return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(row) });
         }
+        if (url.includes('/fx_rates?') && method === 'GET') {
+          // Sahte TCMB tablosu: EUR icin giris gunu 36,85; 5 gun onceki odeme gunu 37,90.
+          const lte = (/bulletin_date=lte\.([0-9-]+)/.exec(url) || [])[1];
+          const cur = (/currency=eq\.([A-Z]+)/.exec(url) || [])[1];
+          const rows = cur !== 'EUR' ? [] : lte === fxEski ? [{ bulletin_date: fxEski, currency: 'EUR', forex_buying: 37.9 }] : [{ bulletin_date: lte, currency: 'EUR', forex_buying: 36.85 }];
+          fxQueries.push({ cur, lte });
+          return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) });
+        }
         if (url.includes('booking_payments') && method === 'POST') { const rows = [].concat(JSON.parse(route.request().postData() || '[]')); rows.forEach(r => { inserts.push(r); payStore.push({ created_at: new Date().toISOString(), ...r }); }); return route.fulfill({ status: 201, contentType: 'application/json', body: '[]' }); }
         if (url.includes('/booking_payments?') && method === 'GET') { const m = /booking_id=eq\.([^&]+)/.exec(url); const id = m && decodeURIComponent(m[1]); return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payStore.filter(p => !id || p.booking_id === id)) }); }
         return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
       });
       await page.goto(`http://${HOST}:${server.address().port}/?ci-browser=1&role=owner`, { waitUntil: 'load' });
       await page.waitForSelector('body[data-browser-quality-ready="true"]');
+      fxEski = await page.evaluate(() => new Date(Date.parse(getTodayStr() + 'T00:00:00Z') - 5 * 86400000).toISOString().slice(0, 10));
       await page.evaluate(() => { appData.bookings = []; appData.bookingPayments = []; appData.cleaningTasks = []; appData.expenses = []; renderAll(); switchTab('reservations'); });
 
       // --- Yeni rezervasyon: EUR
@@ -57,7 +68,9 @@ const check = (c, n, d) => c ? (pass++, console.log('[PASS] ' + n)) : (fail++, c
         document.getElementById('resGuest').value = 'Mr Smith';
         const ch = document.getElementById('resChannel'); ch.value = [...ch.options].find(o => /whatsapp/i.test(o.value + o.text))?.value || ch.value; ch.dispatchEvent(new Event('change'));
       });
-      await page.fill('#resFxRate', '36,85');
+      await page.waitForTimeout(300);
+      const oto = await page.evaluate(() => ({ v: document.getElementById('resFxRate').value, src: document.getElementById('resFxRateSource').textContent }));
+      check(oto.v === '36,85' && /TCMB döviz alış kuru/.test(oto.src), 'Asama 2: EUR secilince TCMB kuru kendiliginden gelir ve kaynagi yazilir', oto);
       await page.fill('#resNetAmount', '1200'); await page.dispatchEvent('#resNetAmount', 'input'); await page.waitForTimeout(200);
       const not = await page.evaluate(() => { const n = document.getElementById('resFxNote'); return { hidden: n.hidden, text: n.textContent }; });
       check(!not.hidden && /44\.220/.test(not.text), 'Kur notu TL karsiligini yazar (44.220)', not);
@@ -84,10 +97,12 @@ const check = (c, n, d) => c ? (pass++, console.log('[PASS] ' + n)) : (fail++, c
       check(k.length === 3 && /1\.200 €/.test(k[0]) && /44\.220/.test(k[0]) && /500 €/.test(k[1]) && /700 €/.test(k[2]), 'Panel 1.200 € (≈44.220 TL) / 500 € / 700 €', k);
       await page.locator('.side-panel button', { hasText: 'Tahsilat ekle' }).click(); await page.waitForTimeout(200);
       const pf = await page.evaluate(() => ({ rate: document.getElementById('bookingPaymentFxRate')?.value, lab: document.getElementById('bookingPaymentAmount').closest('label').textContent }));
-      check(pf.rate === '36.85' && /\(€\)/.test(pf.lab), 'Tahsilat formu € ve varsayilan rezervasyon kuru', pf);
+      check(pf.rate === '36.85' && /\(€\)/.test(pf.lab), 'Tahsilat formu € ve odeme gunu (bugun) kuru', pf);
       await page.locator('.side-panel button', { hasText: 'Kalanın tamamını al' }).click();
       check(await page.inputValue('#bookingPaymentAmount') === '700', '"Kalanin tamamini al" 700 € doldurur', await page.inputValue('#bookingPaymentAmount'));
-      await page.fill('#bookingPaymentFxRate', '37,90');
+      await page.fill('#bookingPaymentDate', fxEski); await page.dispatchEvent('#bookingPaymentDate', 'change'); await page.waitForTimeout(300);
+      const gun = await page.evaluate(() => ({ v: document.getElementById('bookingPaymentFxRate').value, src: document.getElementById('bookingPaymentFxSource').textContent }));
+      check(gun.v === '37.9' && /TCMB döviz alış/.test(gun.src) && /ödeme günü/.test(gun.src), 'Asama 2: odeme tarihi degisince o gunun TCMB kuru gelir', gun);
       await page.locator('#bookingPaymentSaveBtn').click(); await page.waitForTimeout(800);
       const ins = inserts[inserts.length - 1];
       check(ins && ins.amount === 26530 && ins.currency === 'EUR' && ins.original_amount === 700 && ins.fx_rate === 37.9, 'Ikinci odeme 700 € × 37,90 = 26.530 TL', ins);

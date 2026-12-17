@@ -58,7 +58,7 @@
     'filterHelpGlossary',
     'handleBookingChannelChange', 'handleBookingDeleteFromModal', 'cancelBookingFromModal', 'handleBookingPropertyFinanceChange',
     'markBookingCleaningManual', 'handleBookingGrossFinanceInput', 'toggleBookingFinanceSections', 'addBookingExtraExpense', 'removeBookingExtraExpense',
-    'saveBookingTaxProfile', 'saveBookingCommissionBases', 'saveBookingEntryModes', 'setBookingEntryMode', 'handleBookingNetAmountInput', 'handleBookingCurrencyChange', 'postBookingExtraExpenses',
+    'saveBookingTaxProfile', 'saveBookingCommissionBases', 'saveBookingEntryModes', 'setBookingEntryMode', 'handleBookingNetAmountInput', 'handleBookingCurrencyChange', 'handleBookingFxRateInput', 'refreshBookingPaymentFxRate', 'markBookingPaymentFxManual', 'postBookingExtraExpenses',
     'openBookingTaxProfileCreator', 'closeBookingTaxProfileCreator', 'saveBookingTaxProfileInline', 'handleBookingTaxProfileCreatorKey', 'editBookingTaxProfile', 'cancelBookingTaxProfileEdit', 'deleteBookingTaxProfile', 'saveBookingDepositChannels', 'saveBookingCollectionSchedule',
     'syncQuickBookingDepositVisibility',
     'handleCommandPaletteKeydown', 'handleCommandPaletteSearch', 'handleFileImport',

@@ -139,6 +139,7 @@ const allTestFiles = [
   'booking_finance_tests.js',
   'booking_entry_mode_tests.js',
   'booking_fx_tests.js',
+  'tcmb_rates_tests.js',
   'booking_finance_live_tests.js',
 
   // Ay kapanisi butunlugu (Phase 20)
@@ -300,6 +301,7 @@ const allTestFiles = [
   'phase125_income_category_live_tests.js',
   'phase131_booking_collection_live_tests.js',
   'phase133_booking_fx_live_tests.js',
+  'phase137_fx_rates_live_tests.js',
   'phase84_expense_template_generation_tests.js',
   'phase86_expense_template_authz_tests.js',
   'phase88_ads_trigger_cleanup_tests.js',

@@ -19,6 +19,7 @@
     "schema:drift": "node scripts/check_schema_drift.js",
     "invitations:worker": "node scripts/run_invitation_worker.js",
     "storage:orphan-cleanup": "node scripts/run_storage_orphan_cleanup.js",
+    "fx:sync": "node scripts/fx_rates_worker.js",
     "backup": "node scripts/run_backup.js",
     "restore": "node scripts/run_restore.js",
     "marketing:photo-worker": "node scripts/run_photo_analysis_worker.js",

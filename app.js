@@ -8919,9 +8919,9 @@ function bookingCollectionSectionHtml(booking) {
     <div id="bookingPaymentForm" class="booking-payment-form" hidden>
       <label class="booking-payment-field">Tür<select id="bookingPaymentKind" class="form-control">${kindOptions}</select></label>
       ${(h => fx ? h.replace('(₺)', `(${BookingFx.SYMBOLS[fx.currency]})`) : h)('<label class="booking-payment-field">Tutar (₺)<input id="bookingPaymentAmount" class="form-control" type="number" min="0.01" step="0.01" inputmode="decimal"></label>')}
-      ${fx ? `<label class="booking-payment-field">Ödeme günü kuru (1 ${escapeHtml(fx.currency)} = ? TL)<input id="bookingPaymentFxRate" class="form-control" inputmode="decimal" value="${escapeHtml(String(fx.rate))}"></label>` : ''}
+      ${fx ? `<label class="booking-payment-field">Ödeme günü kuru (1 ${escapeHtml(fx.currency)} = ? TL)<input id="bookingPaymentFxRate" class="form-control" inputmode="decimal" autocomplete="off" value="${escapeHtml(String(fx.rate))}" data-currency="${escapeHtml(fx.currency)}" data-booking-rate="${escapeHtml(String(fx.rate))}" data-oninput="markBookingPaymentFxManual()"><small id="bookingPaymentFxSource" class="sub-text">Rezervasyon kuru</small></label>` : ''}
       <button type="button" class="lex-link-inline booking-payment-fill" data-onclick="fillBookingPaymentRemaining(decodeURIComponent('${encodeActionArg(String(booking.id))}'))"${c.remaining > 0 ? '' : ' disabled'}>Kalanın tamamını al (${escapeHtml(fx ? fxMoney(fx.remaining) : money(c.remaining))})</button>
-      <label class="booking-payment-field">Ödeme tarihi<input id="bookingPaymentDate" class="form-control" type="date" value="${escapeHtml(gecmisKonaklama ? '' : getTodayStr())}"${gecmisKonaklama ? ' aria-describedby="bookingPaymentDateNote"' : ''}>${gecmisKonaklama ? '<small id="bookingPaymentDateNote" class="field-note">Konaklama bitmiş: ödemenin alındığı günü seçin (bugün varsayılmaz).</small>' : ''}</label>
+      <label class="booking-payment-field">Ödeme tarihi<input id="bookingPaymentDate" class="form-control" type="date" data-onchange="refreshBookingPaymentFxRate()" value="${escapeHtml(gecmisKonaklama ? '' : getTodayStr())}"${gecmisKonaklama ? ' aria-describedby="bookingPaymentDateNote"' : ''}>${gecmisKonaklama ? '<small id="bookingPaymentDateNote" class="field-note">Konaklama bitmiş: ödemenin alındığı günü seçin (bugün varsayılmaz).</small>' : ''}</label>
       <label class="booking-payment-field">Yöntem<select id="bookingPaymentMethod" class="form-control">${methodOptions}</select></label>
       <label class="booking-payment-field booking-payment-note">Not (isteğe bağlı)<input id="bookingPaymentNote" class="form-control" maxlength="1000"></label>
       <div class="booking-payment-actions"><button type="button" class="btn btn-secondary" data-onclick="toggleBookingPaymentForm(false)">Vazgeç</button><button type="button" class="btn btn-primary" id="bookingPaymentSaveBtn" data-onclick="saveBookingPayment(decodeURIComponent('${encodeActionArg(String(booking.id))}'))">Ödeme ekle</button></div>
@@ -9030,6 +9030,70 @@ async function updateBookingPayment(paymentId, bookingId) {
   }
 }
 
+// TCMB kuru (phase137, Asama 2): worker'in yazdigi fx_rates'ten okunur; tarihte ya da en fazla
+// 10 gun once yayimlanmis en yeni bulten (hafta sonu/tatil). Tablo ya da kur yoksa null: kur
+// uydurulmaz, alan elle doldurulur. Bulunan kur oturum boyunca onbellekte tutulur.
+// Ayristirici acilista yuklenmez (acilis JS butcesi, L-163): ilk kur sorgusunda istenir.
+const tcmbRateCache = new Map();
+const TCMB_RATES_URL = 'core/tcmb_rates.js?v=9839847b';
+let tcmbRatesLoading = null;
+function loadTcmbRates() {
+  if (typeof TcmbRates !== 'undefined') return Promise.resolve(true);
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function' || !document.head) return Promise.resolve(false);
+  if (!tcmbRatesLoading) tcmbRatesLoading = loadAnalyticsScript(TCMB_RATES_URL).then(() => true, () => { tcmbRatesLoading = null; return false; });
+  return tcmbRatesLoading;
+}
+async function lookupTcmbRate(currency, isoDate) {
+  if (typeof supabaseClient === 'undefined' || !supabaseClient || !(await loadTcmbRates())) return null;
+  if (typeof appData !== 'undefined' && appData && appData.fxRatesReady === false) return null;
+  const cur = String(currency || '').toUpperCase();
+  if (!TcmbRates.CURRENCIES.includes(cur) || !/^\d{4}-\d{2}-\d{2}$/.test(String(isoDate || ''))) return null;
+  const key = cur + '|' + isoDate;
+  if (tcmbRateCache.has(key)) return tcmbRateCache.get(key);
+  try {
+    const { data, error } = await supabaseClient.from('fx_rates').select('bulletin_date, currency, forex_buying')
+      .eq('currency', cur).gte('bulletin_date', TcmbRates.addDays(isoDate, -TcmbRates.MAX_LOOKBACK_DAYS)).lte('bulletin_date', isoDate)
+      .order('bulletin_date', { ascending: false }).limit(1);
+    if (error) {
+      if (isMissingSchemaError(error) && typeof appData !== 'undefined' && appData) appData.fxRatesReady = false;
+      else console.error('TCMB kuru okunamadı:', error);
+      return null;
+    }
+    const r = TcmbRates.pickRate(data, cur, isoDate);
+    if (r) tcmbRateCache.set(key, r);
+    return r;
+  } catch (err) {
+    console.error('TCMB kuru okunamadı:', err);
+    return null;
+  }
+}
+
+/** Tahsilat formu: odeme gununun TCMB kuru (elle yazilmadiysa); yoksa rezervasyon kuru. */
+async function refreshBookingPaymentFxRate() {
+  const el = typeof document !== 'undefined' ? document.getElementById('bookingPaymentFxRate') : null;
+  if (!el || el.dataset.manual === '1') return false;
+  const tarih = document.getElementById('bookingPaymentDate')?.value || '';
+  const src0 = document.getElementById('bookingPaymentFxSource');
+  if (!tarih) {
+    el.value = String(el.dataset.bookingRate || el.value);
+    if (src0) src0.textContent = 'Rezervasyon kuru. Ödeme tarihini seçince o günün TCMB kuru gelir.';
+    return true;
+  }
+  const r = await lookupTcmbRate(el.dataset.currency, tarih);
+  if (el.dataset.manual === '1') return false; // beklerken elle yazildi
+  const src = document.getElementById('bookingPaymentFxSource');
+  el.value = r ? String(r.rate) : String(el.dataset.bookingRate || el.value);
+  if (src) src.textContent = r ? `TCMB döviz alış · ${formatTrDate(r.bulletinDate)} bülteni (ödeme günü)` : 'Rezervasyon kuru (ödeme günü için TCMB kuru bulunamadı)';
+  return true;
+}
+function markBookingPaymentFxManual() {
+  const el = document.getElementById('bookingPaymentFxRate');
+  if (el) el.dataset.manual = '1';
+  const src = document.getElementById('bookingPaymentFxSource');
+  if (src) src.textContent = 'Elle girildi';
+  return true;
+}
+
 /** "Tahsilat ekle": form acilir, her acilista yeni tekrar-deneme anahtari uretilir. */
 function toggleBookingPaymentForm(acik) {
   const form = typeof document !== 'undefined' ? document.getElementById('bookingPaymentForm') : null;
@@ -9039,6 +9103,7 @@ function toggleBookingPaymentForm(acik) {
   if (ac) ac.hidden = !!acik;
   if (acik) {
     if (!form.dataset.paymentId) form.dataset.paymentId = newClientUuid();
+    refreshBookingPaymentFxRate().catch(() => {});
     document.getElementById('bookingPaymentAmount')?.focus();
   }
   return true;
@@ -10370,10 +10435,17 @@ async function saveBooking(e) {
         throw bookingFieldError('resDepositDate', 'Bu konaklama bitmiş. Ödemenin alındığı günü seçin; bugün otomatik yazıldı. Ödeme gerçekten bugün alındıysa tarihi yine de bir kez seçin.');
       }
       if (!bookingFormPaymentId) bookingFormPaymentId = newClientUuid();
+      // Asama 2: odeme rezervasyon gunu disinda alindiysa paranin hesaba gectigi gunun TCMB kuru
+      // kullanilir; bulunamazsa rezervasyon kuru (kur uydurulmaz).
+      let odemeKuru = fx ? fx.rate : null;
+      if (fx && paidOn !== fx.rateDate) {
+        const tcmb = await lookupTcmbRate(fx.currency, paidOn);
+        if (tcmb) odemeKuru = tcmb.rate;
+      }
       const tamami = roundMoney(tutar) >= due;
       initialPayment = {
-        id: bookingFormPaymentId, amount: fx ? BookingFx.toTl(tutar, fx.rate) : roundMoney(tutar), paid_on: paidOn,
-        ...(fx ? { currency: fx.currency, original_amount: roundMoney(tutar), fx_rate: fx.rate } : {}),
+        id: bookingFormPaymentId, amount: fx ? BookingFx.toTl(tutar, odemeKuru) : roundMoney(tutar), paid_on: paidOn,
+        ...(fx ? { currency: fx.currency, original_amount: roundMoney(tutar), fx_rate: odemeKuru } : {}),
         kind: tamami ? 'BALANCE' : (channelTakesDeposit(channel) ? 'DEPOSIT' : 'INTERIM'),
         method: document.getElementById('resDepositMethod')?.value || null,
         note: (document.getElementById('resDepositNote')?.value || '').trim() || null
