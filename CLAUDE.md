@@ -292,8 +292,7 @@ kararları):** "alındı" TL tutarı `booking_payments`'a giriş günü tarihli 
 tutarı yazılmaz, kalan borç görünür (`paymentRowsFor`). Ödemesi olan rezervasyon silinemediği (phase57) için ödeme **yalnız aktarıma
 bağlanabiliyorsa** yazılır: phase141 `finance_import_batch_rows.booking_payment_id` ekler; `undo_finance_import` önce bağlı ve değişmemiş ödemeyi,
 sonra rezervasyonu siler; kullanıcının sonradan eklediği/düzenlediği ödeme varsa rezervasyon atlanır; ödeme tarihi kapalı aydaysa geri alma
-başlamaz. Göç yokken rezervasyonlar aktarılır, tahsilat yazılmaz ve bu söylenir. **phase141 test projesine uygulandı (21.12.2026); üretimde
-uygulanmadı.** Ağı `ical_booking_import_tests` 33, `phase141_import_payments_live_tests` 17/17, `import_undo_live_tests` 23/23,
+başlamaz. Göç yokken rezervasyonlar aktarılır, tahsilat yazılmaz ve bu söylenir. **phase141 test projesine ve 21.12.2026'da kullanıcı tarafından üretime uygulandı; üretimde doğrulandı** (`production:readiness` BAŞARILI, `schema_migrations` 141). Ağı `ical_booking_import_tests` 33, `phase141_import_payments_live_tests` 17/17, `import_undo_live_tests` 23/23,
 `npm run test:browser:ical` (1280 + 390 px, 25 kontrol).
 
 **Dövizli rezervasyon, Aşama 1 (kullanıcı 16.12.2026, phase133 + phase135).** Defter **TL kalır**: rezervasyonun TL tutarları
