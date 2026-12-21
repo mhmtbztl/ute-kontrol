@@ -2306,8 +2306,8 @@
         <div class="upload-dropzone" id="excelDropzone" data-onclick="openExcelFilePicker()" data-lx-style="border: 2px dashed rgba(168, 85, 247, 0.5); background: rgba(168, 85, 247, 0.05); border-radius: 12px; padding: 24px 16px; text-align: center; cursor: pointer; transition: all 0.2s ease;">
           <span data-lx-style="font-size: 42px; display: block; margin-bottom: 6px;">📊</span>
           <strong data-lx-style="font-size: 14px; color: #F5F5F7; display: block;">Excel veya CSV Raporunuzu Buraya Sürükleyin</strong>
-          <span data-lx-style="font-size: 12px; color: var(--text-muted); display: block; margin-top: 4px;">veya dosya seçmek için tıklayın (.xlsx, .xls, .csv, .tsv, .txt)</span>
-          <input type="file" id="excelFileInput" accept=".xlsx, .xls, .csv, .tsv, .txt" data-lx-style="display:none;" data-onchange="handleFileImport(event)">
+          <span data-lx-style="font-size: 12px; color: var(--text-muted); display: block; margin-top: 4px;">veya dosya seçmek için tıklayın (.xlsx, .xls, .csv, .tsv, .txt)<br>Takvimden aktarmak için villaların .ics takvim dosyalarını birlikte seçin</span>
+          <input type="file" id="excelFileInput" accept=".xlsx, .xls, .csv, .tsv, .txt, .ics" multiple data-lx-style="display:none;" data-onchange="handleFileImport(event)">
         </div>
 
         <!-- Dosya Analiz ve Canlı Önizleme Kutusu -->
@@ -3191,7 +3191,7 @@
   <script src="core/analysis_export_service.js?v=d05579d8"></script>
   <script src="core/chatgpt_prompt_engine.js?v=c64fb806"></script>
   <script src="core/property_analysis_context_service.js?v=c0cc1027"></script>
-  <script src="core/finance_import_engine.js?v=cc4cb709"></script>
+  <script src="core/finance_import_engine.js?v=e21760a3"></script>
   <script src="core/bulk_summary.js?v=48f72010"></script>
   <script src="core/income_statement.js?v=c8dbaf4b"></script>
   <script src="core/import_template_guide.js?v=840297d3"></script>
@@ -3726,6 +3726,7 @@
   <script src="core/sales_workflow_service.js?v=0305af5c"></script>
   <script src="core/pricing_research_service.js?v=6ce65ef3"></script>
   <script src="core/rival_scan_import.js?v=bd4ec2a5"></script>
+  <script src="core/ical_booking_import.js?v=29b59372"></script>
   <script src="core/suggested_price_engine.js?v=04be453e"></script>
   <script src="core/target_revenue_calculator.js?v=b5c396d8"></script>
   <script src="core/monthly_goal_calculator.js?v=245a5fea"></script>
@@ -3758,7 +3759,7 @@
   <script src="core/lex_ui.js?v=d7b70a28"></script>
   <script src="core/color_picker.js?v=8457ca4c"></script>
   <script src="core/task_page.js?v=83a423dc"></script>
-  <script src="app.js?v=c6c21ffa"></script>
+  <script src="app.js?v=9928d83f"></script>
   <script src="core/property_analysis_context_ui.js?v=cac26629"></script>
 </body>
 </html>

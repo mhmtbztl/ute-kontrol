@@ -279,6 +279,23 @@ eskiden form panelin arkasında kalıyordu); takvim kutusu ve liste satırı pan
 
 **Alınan tahsilat kartı ve ay ay sayfa (kullanıcı 17.12.2026, göç yok).** Rezervasyonlar özetindeki eski "Dönemde alınan tahsilat" kartı "Alınan tahsilat · <aralık>" olur (süren ayda "bugüne kadar"); ödeme yine **ödeme tarihine** (`paid_on`) göre seçilir ve konaklamaya göre bölünür: bu dönemin, ileri tarihli (kapora), geçmiş, rezervasyonu bulunamayan (`BookingPaymentEngine.collectionsByStay`; toplam `totalCollections` ile birebir). Karta dokununca alt sayfa (`openReservationCollectionsPage`): ödeme ayı → konaklama ayı tablosu (yöntemle) ve tek tek ödemeler. Filtrelerden bağımsızdır ve bunu yazar. **Uygulama paranın geldiği günü bilemez:** tarih kullanıcının girdiğidir. Geçmiş konaklamaya kayıt günüyle aynı tarihte girilmiş ödeme işaretlenir (`isPaymentDateSuspect`; tarih uydurulmaz, düzeltme paneldeki Düzenle). Geçmiş konaklamada form ve panel ödeme tarihini **bugün varsaymaz**: formda bugün otomatik yazıldıysa kullanıcı tarihi bir kez seçmeden kayıt durur, panelde alan boş gelir. Alt sayfada ödemeler **rezervasyona göre gruplanır** (aynı rezervasyon tek satır, bu aralıktaki ödemeleri içinde) ve her rezervasyonun **bugünkü** durumu yazar: Toplam · Ödenen · Kalan (`bookingCollectionSummary`; aralık dışında ödenen ayrıca); üstteki "Bu rezervasyonlarda kalan (bugün)" her rezervasyonu bir kez sayar. Ağı `booking_payment_ui_tests` A4–A7/B0, `ui_consistency_tests` TY8–TY8f, `npm run test:browser:collection`.
 
+**Takvimden aktarım (.ics, kullanıcı 18–21.12.2026, phase141).** İçe Aktar kutusuna villaların Google Takvim `.ics` dosyaları birlikte
+bırakılır (`core/ical_booking_import.js`; tarayıcı iCal adresini çekemez: CSP `connect-src` ve Google CORS vermez). Takvim adı mülke bağlanır
+(`resolveProperty`, "villa " öneki atılır, tek eşleşme şart). Tüm gün etkinliğinde **çıkış = DTEND − 1** (görünen son gün çıkış günüdür; ardışık
+rezervasyonlar bu kuralla çakışmaz). Not serbest Türkçe metindir (`parseNote`: brüt/net/"bize gelen"; "alındı/kapora" = ödeme; "girişte/alınacak"
+= kalan). **Mükerrer engeli (kullanıcı: satıcılar takvime girmeye devam ediyor, iki kez yazılırsa ciro şişer):** `classify` sırası takvim kodu
+(`TAKVIM-` + UID özeti) → aynı mülkte çakışan aktif kayıt (aynı tarih "zaten var", farklı tarih "değişmiş", düzeltme LexBnB'de elle) → iptal edilmiş
+aynı tarih → **toplu aylık özetin ayı** (`TOPLU AKTARIM` kaydı ayın cirosunu taşır; o aydaki etkinlik yazılırsa ciro iki kez sayılır) → sorunlu =
+belirsiz → yeni. **Yalnız "yeni" yazılır** (`icalSkip`); DB çakışma kısıtı ikinci kattır. Döviz, karışık para, tutarsız, "iptal" yazan ve küçük
+sayı (bin mi?) belirsizdir; ödeme yönteminin yazmaması sorun **değildir**. Kişi sayısı takvimde yoktur (`paxOptional`). **Tahsilat (kullanıcı
+kararları):** "alındı" TL tutarı `booking_payments`'a giriş günü tarihli yazılır (giriş gelecekteyse bugün), yöntem nottan ya da NULL; "girişte"
+tutarı yazılmaz, kalan borç görünür (`paymentRowsFor`). Ödemesi olan rezervasyon silinemediği (phase57) için ödeme **yalnız aktarıma
+bağlanabiliyorsa** yazılır: phase141 `finance_import_batch_rows.booking_payment_id` ekler; `undo_finance_import` önce bağlı ve değişmemiş ödemeyi,
+sonra rezervasyonu siler; kullanıcının sonradan eklediği/düzenlediği ödeme varsa rezervasyon atlanır; ödeme tarihi kapalı aydaysa geri alma
+başlamaz. Göç yokken rezervasyonlar aktarılır, tahsilat yazılmaz ve bu söylenir. **phase141 test projesine uygulandı (21.12.2026); üretimde
+uygulanmadı.** Ağı `ical_booking_import_tests` 33, `phase141_import_payments_live_tests` 17/17, `import_undo_live_tests` 23/23,
+`npm run test:browser:ical` (1280 + 390 px, 25 kontrol).
+
 **Dövizli rezervasyon, Aşama 1 (kullanıcı 16.12.2026, phase133 + phase135).** Defter **TL kalır**: rezervasyonun TL tutarları
 bugünkü alanlardadır (ciro, kâr, hedef, ay kapanışı, Analiz değişmez). Formda para birimi (TRY/EUR/USD/GBP) ve kur seçilir; kur
 **uydurulmaz** (boşsa kayıt durur; TCMB kuru Aşama 2'de kendiliğinden gelir). Kayıtta form girdisi kurla TL'ye çevrilir (`BookingFx.scaleFinanceInput`;
