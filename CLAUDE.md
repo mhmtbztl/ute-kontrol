@@ -311,7 +311,7 @@ yeniden değişirse yeniden görünür); boş okunan takvim "hepsi silindi" deme
 (tetikleyici). Gizli adres anahtardır: tablo yalnız `can_manage_tenant`, `ics_text`/durum sütunlarını yalnız service_role yazar (sütun yetkisi),
 ekranda maskeli (`maskFeedUrl`). `core/calendar_sync.js` açılışta yüklenmez (açılış bütçesi). Ağı `calendar_sync_tests` 29,
 `phase143_calendar_feeds_live_tests` 17/17, `npm run test:browser:calsync` (1280 + 390 px, 29 kontrol). **Sıra: önce göç, sonra kod** (kod göçsüz
-kırılmaz ama worker her turda düşer). phase143 test projesinde; üretim bekliyor. Paket: `docs/PHASE143_DEPLOY_PACKAGE.md`.
+kırılmaz ama worker her turda düşer). phase143 test projesine ve 21 Aralık 2026'da kullanıcı tarafından üretime uygulandı; üretimde doğrulandı (`production:readiness` BAŞARILI, `schema_migrations` 143, anon `calendar_feeds` → `401 42501`). Paket: `docs/PHASE143_DEPLOY_PACKAGE.md`.
 
 **Dövizli rezervasyon, Aşama 1 (kullanıcı 16.12.2026, phase133 + phase135).** Defter **TL kalır**: rezervasyonun TL tutarları
 bugünkü alanlardadır (ciro, kâr, hedef, ay kapanışı, Analiz değişmez). Formda para birimi (TRY/EUR/USD/GBP) ve kur seçilir; kur

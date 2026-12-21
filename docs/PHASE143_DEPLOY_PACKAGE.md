@@ -31,3 +31,7 @@ metni (`ics_text`, durum sütunları).
 `npm run test:bootstrap` ile uygulandı. `phase143_calendar_feeds_live_tests` 17/17,
 `tenant_backup_live_tests` 10/10. Worker test projesinde gerçek ağla koşuldu (geçersiz adres →
 satırına 404 hatası yazıldı).
+
+## Üretim
+
+21 Aralık 2026: kullanıcı SQL Editor'de uyguladı. Doğrulama (salt okunur): `production:readiness` BAŞARILI, `schema_migrations` 143 mevcut, anon `calendar_feeds` → `401 42501`.
