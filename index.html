@@ -17,7 +17,7 @@
   <meta http-equiv="Expires" content="0">
   <!-- Gece/Gunduz: tema stil sayfasindan once secilir (yanip sonme olmaz); yazi tipi sistemindir -->
   <script src="core/theme.js?v=81e24fd9"></script>
-  <link rel="stylesheet" href="style.css?v=3c3b69b2">
+  <link rel="stylesheet" href="style.css?v=8472eff7">
   <link rel="stylesheet" href="analytics.css?v=336d108b">
   <script src="supabase.umd.js?v=3810661a"></script>
   <script src="core/xlsx_import_worker.js?v=b0939d47"></script>
@@ -734,6 +734,7 @@
         <span class="lex-headrow__meta" data-lex-period>—</span>
       </div>
       <section class="lex-screen-tasks" id="screenTasks_reservations" aria-label="Ekip görevleri" hidden></section>
+      <div class="calendar-review-banner" id="calendarReviewBanner" role="status" hidden></div>
       <!-- Donem ve mulk (L-197, kullanici M27): takvim ve liste ayni secimi
            kullanir. Eskiden takvimin ay secicisi, listenin tarih araligi ve
            mulk filtresi ayri ayriydi; biri degisince digeri eski donemde kaliyordu. -->
@@ -1024,6 +1025,7 @@
         <button type="button" class="settings-nav__item" data-settings-target="team" data-onclick="selectSettingsSection('team')"><span>Ekip ve roller</span></button>
         <div class="settings-nav__group">Satış</div>
         <button type="button" class="settings-nav__item" data-settings-target="channels" data-onclick="selectSettingsSection('channels')"><span>Rezervasyon kanalları</span></button>
+        <button type="button" class="settings-nav__item" data-settings-target="calendars" data-onclick="selectSettingsSection('calendars')"><span>Takvim eşitleme</span></button>
         <button type="button" class="settings-nav__item" data-settings-target="lead-sources" data-onclick="selectSettingsSection('lead-sources')"><span>Talep kaynakları</span></button>
         <button type="button" class="settings-nav__item" data-settings-target="templates" data-onclick="selectSettingsSection('templates')"><span>Şablonlar</span></button>
         <div class="settings-nav__group">Operasyon</div>
@@ -1160,6 +1162,16 @@
         </div>
         <p class="sub-text" data-lx-style="margin:12px 0 0;">Mülk bazlı Airbnb/Booking ilan bağlantıları ve performans verileri <button type="button" class="lex-link-inline" data-onclick="goTo('marketing')">Pazarlama</button> ekranından yönetilir.</p>
         <div id="bookingFinanceSettings"></div>
+      </section>
+
+      <section class="card settings-section" data-settings-section="calendars" id="settingsCalendarsCard" data-lx-style="margin-bottom: 24px;">
+        <div class="section-title-bar">
+          <div>
+            <h2>Takvim eşitleme</h2>
+            <p class="sub-text">Her villanın Google Takvim'i bir kez bağlanır; LexBnB takvimi 15 dakikada bir kendisi okur. Yalnız LexBnB'de olmayan yeni rezervasyonlar eklenir; iptal ve tarih değişiklikleri aşağıda kontrol için listelenir.</p>
+          </div>
+        </div>
+        <div id="calendarFeedsRoot"><p class="sub-text">Takvimler yükleniyor…</p></div>
       </section>
 
       <section class="card settings-section" data-settings-section="templates" id="settingsTemplatesCard" data-lx-style="margin-bottom: 24px;">
@@ -3726,7 +3738,7 @@
   <script src="core/sales_workflow_service.js?v=0305af5c"></script>
   <script src="core/pricing_research_service.js?v=6ce65ef3"></script>
   <script src="core/rival_scan_import.js?v=bd4ec2a5"></script>
-  <script src="core/ical_booking_import.js?v=29b59372"></script>
+  <script src="core/ical_booking_import.js?v=ba335bea"></script>
   <script src="core/suggested_price_engine.js?v=04be453e"></script>
   <script src="core/target_revenue_calculator.js?v=b5c396d8"></script>
   <script src="core/monthly_goal_calculator.js?v=245a5fea"></script>
@@ -3748,18 +3760,18 @@
   <script src="core/mobile_shell.js?v=8979ea0a"></script>
   <script src="core/notification_feed.js?v=8fbc697e"></script>
   <script src="core/command_search.js?v=c25c518b"></script>
-  <script src="core/action_dispatch.js?v=976ef866"></script>
+  <script src="core/action_dispatch.js?v=1beab7e3"></script>
   <script src="core/booking_finance.js?v=08717440"></script>
   <script src="core/booking_fx.js?v=854c052e"></script>
   <script src="core/booking_finance_ui.js?v=66e91db7"></script>
   <script src="core/permission_matrix.js?v=e3a3cef2"></script>
-  <script src="core/tenant_backup_export.js?v=7e165d00"></script>
+  <script src="core/tenant_backup_export.js?v=57ad170a"></script>
   <script src="core/ui_dialog.js?v=ba104c37"></script>
   <script src="core/team_tasks.js?v=51df7099"></script>
   <script src="core/lex_ui.js?v=d7b70a28"></script>
   <script src="core/color_picker.js?v=8457ca4c"></script>
   <script src="core/task_page.js?v=83a423dc"></script>
-  <script src="app.js?v=9928d83f"></script>
+  <script src="app.js?v=98e7ecc3"></script>
   <script src="core/property_analysis_context_ui.js?v=cac26629"></script>
 </body>
 </html>

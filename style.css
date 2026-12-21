@@ -5647,3 +5647,17 @@ button.pricing-day.is-booked:hover { background: var(--fox-info-bg); border-colo
   .opportunities-card .lex-table tbody tr[data-task-id] td:nth-child(3) { grid-column: 1 / -1; display: flex; gap: 8px; }
   .opportunities-card .lex-table td:nth-child(3) .lex-btn--inline { flex: 1; min-height: 40px; }
 }
+
+/* Takvim esitleme (phase143) */
+.calendar-feed-from { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 14px; }
+.calendar-feed-from .form-group { margin: 0; }
+.calendar-feed-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 14px 0; }
+.calendar-feed-auto { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
+.calendar-feed-status { font-size: 12px; color: var(--text-muted); }
+.calendar-feed-status--error, .calendar-feed-status--stale { color: var(--fox-expense); }
+.calendar-feed-status--ok { color: var(--fox-income); }
+.calendar-feed-help { margin: 8px 0 16px; }
+.calendar-feed-help summary { cursor: pointer; font-size: 13px; }
+.calendar-review-title { font-size: 15px; font-weight: 500; margin: 18px 0 6px; }
+.calendar-review-banner { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 12px; border: 1px solid var(--fox-capex); border-radius: 8px; font-size: 13px; }
+.calendar-review-banner[hidden] { display: none; }

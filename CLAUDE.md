@@ -295,6 +295,24 @@ sonra rezervasyonu siler; kullanıcının sonradan eklediği/düzenlediği ödem
 başlamaz. Göç yokken rezervasyonlar aktarılır, tahsilat yazılmaz ve bu söylenir. **phase141 test projesine ve 21.12.2026'da kullanıcı tarafından üretime uygulandı; üretimde doğrulandı** (`production:readiness` BAŞARILI, `schema_migrations` 141). Ağı `ical_booking_import_tests` 33, `phase141_import_payments_live_tests` 17/17, `import_undo_live_tests` 23/23,
 `npm run test:browser:ical` (1280 + 390 px, 25 kontrol).
 
+**Takvim eşitleme (kullanıcı 21.12.2026: "her seferinde indirmem lazım … iptaller geliyor"; phase143).** Ayarlar → Takvim eşitleme'de her
+mülke Google Takvim **gizli iCal adresi** bir kez yapıştırılır (`calendar_feeds`, mülk başına bir; adres deseni yalnız
+`calendar.google.com/calendar/ical/…/basic.ics`, istemci `CalendarSync.FEED_URL_RE` ile CHECK aynı). **Okuma sunucuda, yazma istemcide:** GitHub
+Actions `calendar-sync.yml` 15 dakikada bir `scripts/run_calendar_sync_worker.js` (service_role) ile takvimi indirir, `ics_text`'e yazar
+(değişmediyse yalnız okuma zamanı); **worker rezervasyon yazmaz**. Uygulama girişte ve açıkken 10 dakikada bir (`runCalendarAutoSync`, yalnız
+yönetim + satış yazma + defter yazma) otomatik eklemesi açık takvimlerin **yeni** etkinliklerini bugünkü içe aktarma yolundan yazar
+(`analyzeImportSource` → `applyImportedData({ data, auto: true })`: mükerrer engeli, tahsilat, aktarım kaydı, geri alma aynen; sessiz mod soru
+sormaz, dönem değiştirmez). İkinci cihaz: `booking_code` tekilliği + yalnız yazılacak satırlardan parmak izi. **Başlangıç tarihi** (`import_from`,
+varsayılan bu ayın 1'i, sabit tarih yok): öncesinde girişi olan etkinlik hiç alınmaz, kontrol listesine de düşmez. **İptal/değişiklik kendiliğinden
+uygulanmaz** (kullanıcı kararı): "Kontrol et" listesi takvimde değişmiş, eklenemeyen (belirsiz) ve takvimden silinmiş/iptal edilmiş (`TAKVIM-`
+kodlu, başlangıçtan sonra, iptal değil) rezervasyonu gösterir; "Rezervasyonu aç" ya da "Yoksay" (`dismissed_reviews`; anahtar tarih taşır,
+yeniden değişirse yeniden görünür); boş okunan takvim "hepsi silindi" demez; Rezervasyonlar'ın üstünde tek satır uyarı. İlk aktarım "Takvimleri
+önizle ve aktar" ile bugünkü önizlemeden onaylanır, sonra `auto_import` açılır; adres değişince içerik silinir ve otomatik ekleme kapanır
+(tetikleyici). Gizli adres anahtardır: tablo yalnız `can_manage_tenant`, `ics_text`/durum sütunlarını yalnız service_role yazar (sütun yetkisi),
+ekranda maskeli (`maskFeedUrl`). `core/calendar_sync.js` açılışta yüklenmez (açılış bütçesi). Ağı `calendar_sync_tests` 29,
+`phase143_calendar_feeds_live_tests` 17/17, `npm run test:browser:calsync` (1280 + 390 px, 29 kontrol). **Sıra: önce göç, sonra kod** (kod göçsüz
+kırılmaz ama worker her turda düşer). phase143 test projesinde; üretim bekliyor. Paket: `docs/PHASE143_DEPLOY_PACKAGE.md`.
+
 **Dövizli rezervasyon, Aşama 1 (kullanıcı 16.12.2026, phase133 + phase135).** Defter **TL kalır**: rezervasyonun TL tutarları
 bugünkü alanlardadır (ciro, kâr, hedef, ay kapanışı, Analiz değişmez). Formda para birimi (TRY/EUR/USD/GBP) ve kur seçilir; kur
 **uydurulmaz** (boşsa kayıt durur; TCMB kuru Aşama 2'de kendiliğinden gelir). Kayıtta form girdisi kurla TL'ye çevrilir (`BookingFx.scaleFinanceInput`;

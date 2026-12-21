@@ -1,0 +1,166 @@
+/** Takvim esitleme (phase143, kullanici 21.12.2026) — gercek Chrome, yerel sunucu, sahte REST.
+ *  Masaustu 1280 ve telefon 390:
+ *   A. Otomatik eklemesi acik takvimde yeni etkinlik yokken hicbir sey yazilmaz; baslangic
+ *      tarihinden (01.12) once girisi olan etkinlik alinmaz; takvimden silinen takvim
+ *      rezervasyonu Rezervasyonlar'da uyari satiri ve Ayarlar'da "Kontrol et" listesinde gorunur,
+ *      kendiliginden iptal edilmez.
+ *   B. Takvime yeni etkinlik dusunce bugunku ice aktarma yolundan yazilir (TAKVIM- kodu, parti,
+ *      bag), sonuc mesaji soylenir.
+ *   C. Ayarlar → Takvim eşitleme: gizli anahtar ekranda yazmaz; telefonda yatay tasma yok. */
+'use strict';
+const fs = require('fs'); const path = require('path');
+const { chromium } = require('playwright-core');
+const { createServer, HOST } = require('../server');
+const executablePath = [process.env.PROGRAMFILES && path.join(process.env.PROGRAMFILES, 'Google/Chrome/Application/chrome.exe')].find(p => p && fs.existsSync(p));
+let pass = 0, fail = 0;
+const check = (c, n, d) => c ? (pass++, console.log('[PASS] ' + n)) : (fail++, console.log('[FAIL] ' + n + '  ' + JSON.stringify(d)));
+
+const SECRET = 'private-9f8e7d6c5b4a3f2e1d0c';
+const FEED_URL = `https://calendar.google.com/calendar/ical/villaseyir%40group.calendar.google.com/${SECRET}/basic.ics`;
+const PROP = 'a0000000-0000-4000-8000-0000000000e1';
+const ics = events => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'X-WR-CALNAME:Villa Seyir',
+  ...events.flatMap(e => ['BEGIN:VEVENT', 'UID:' + e.uid, 'DTSTART;VALUE=DATE:' + e.start, 'DTEND;VALUE=DATE:' + e.end, 'SUMMARY:' + e.summary, 'END:VEVENT']),
+  'END:VCALENDAR', ''].join('\r\n');
+const BASE = [
+  { uid: 'ev-kasim@google.com', start: '20261128', end: '20261204', summary: 'Kasım Misafiri 50.000' },   // baslangictan once
+  { uid: 'ev-var@google.com', start: '20261210', end: '20261213', summary: 'Var Olan 30.000' }             // LexBnB'de var
+];
+const WITH_NEW = BASE.concat([{ uid: 'ev-yeni@google.com', start: '20261202', end: '20261205', summary: 'Yeni Misafir 36.000' }]);
+
+(async () => {
+  const server = createServer(); await new Promise(r => server.listen(0, HOST, r));
+  const browser = await chromium.launch({ executablePath, headless: true });
+  try {
+    for (const vp of [{ width: 1280, height: 900, ad: 'masaustu' }, { width: 390, height: 844, ad: 'telefon' }]) {
+      console.log('\n=== ' + vp.ad + ' ' + vp.width);
+      const page = await browser.newPage({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.width < 640 });
+      const errs = [];
+      page.on('pageerror', e => errs.push(e.message));
+      page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
+      let feedIcs = ics(BASE);
+      const bookingPosts = [], batchPosts = [], linkPosts = [], feedPatches = [];
+      await page.route('**/rest/v1/**', async route => {
+        const url = route.request().url(); const method = route.request().method();
+        const body = () => [].concat(JSON.parse(route.request().postData() || '[]'));
+        const json = (status, data) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
+        if (/\/calendar_feeds/.test(url)) {
+          if (method === 'PATCH') { feedPatches.push(JSON.parse(route.request().postData() || '{}')); return json(200, [{ id: 'f0000000-0000-4000-8000-000000000001' }]); }
+          return json(200, [{
+            id: 'f0000000-0000-4000-8000-000000000001', tenant_id: 'x', property_id: PROP, feed_url: FEED_URL,
+            import_from: '2026-12-01', auto_import: true, is_active: true, dismissed_reviews: [],
+            ics_text: feedIcs, ics_hash: 'h', last_status: 'OK', last_fetched_at: new Date().toISOString(), last_error: null
+          }]);
+        }
+        if (/\/finance_import_batches(\?|$)/.test(url)) {
+          if (method === 'POST') { batchPosts.push(...body()); return json(201, { id: 'b0000000-0000-4000-8000-0000000000a1' }); }
+          return json(200, null);
+        }
+        if (/\/finance_import_batch_rows/.test(url)) {
+          if (method === 'POST') { linkPosts.push(...body()); return json(201, []); }
+          return json(200, []);
+        }
+        if (/\/bookings(\?|$)/.test(url) && method === 'POST') {
+          const rows = body(); bookingPosts.push(...rows);
+          return json(201, rows.map(r => ({ ...r, created_at: new Date().toISOString() })));
+        }
+        return json(200, []);
+      });
+      await page.goto(`http://${HOST}:${server.address().port}/?ci-browser=1&role=owner`, { waitUntil: 'load' });
+      await page.waitForSelector('body[data-browser-quality-ready="true"]');
+      const seed = () => page.evaluate(({ PROP }) => {
+        const I = window.IcalBookingImport;
+        appData.villas = { SEYIR: { id: PROP, name: 'Villa Seyir', color: '#4F46E5' } };
+        appData.bookings = [
+          { id: 'b-var', villa: 'SEYIR', propertyId: PROP, guest: 'Var Olan', checkIn: '2026-12-10', checkOut: '2026-12-12',
+            gross: 30000, status: 'CONFIRMED', channel: 'Direct', bookingCode: I.bookingCodeFor('ev-var@google.com') },
+          { id: 'b-silinen', villa: 'SEYIR', propertyId: PROP, guest: 'Silinen Misafir', checkIn: '2026-12-15', checkOut: '2026-12-18',
+            gross: 27000, status: 'CONFIRMED', channel: 'Direct', bookingCode: I.bookingCodeFor('ev-silinen@google.com') }
+        ];
+        appData.bookingPayments = []; appData.cleaningTasks = []; appData.expenses = [];
+        renderAll();
+      }, { PROP });
+      await seed();
+      await page.evaluate(() => { window.__msgs = []; const t = window.showToast;
+        window.showToast = (m, k) => { window.__msgs.push(String(m)); return t && t(m, k); }; });
+
+      // A. Yeni etkinlik yok.
+      await page.evaluate(() => runCalendarAutoSync());
+      check(bookingPosts.length === 0 && batchPosts.length === 0, 'A1. Yeni etkinlik yokken hicbir sey yazilmaz (baslangictan onceki 28.11 etkinligi alinmaz)', bookingPosts.map(b => b.guest_name));
+      const st = await page.evaluate(() => calendarSyncState.review.map(r => `${r.kind}:${r.bookingId}`));
+      check(st.length === 1 && st[0] === 'REMOVED:b-silinen', 'A2. Takvimden silinen rezervasyon kontrol listesinde; var olan listelenmez', st);
+      const cancelled = await page.evaluate(() => appData.bookings.find(b => b.id === 'b-silinen').status);
+      check(cancelled === 'CONFIRMED', 'A3. Silinen etkinligin rezervasyonu kendiliginden iptal edilmez', cancelled);
+      await page.evaluate(() => switchTab('reservations'));
+      const banner = await page.evaluate(() => { const el = document.getElementById('calendarReviewBanner'); return { hidden: el.hidden, text: el.innerText }; });
+      check(!banner.hidden && /1 kayıt kontrol bekliyor/.test(banner.text) && /Kontrol et/.test(banner.text), 'A4. Rezervasyonlar ustunde tek satir uyari ve Kontrol et baglantisi', banner);
+
+      // C. Ayarlar ekrani.
+      await page.evaluate(() => goTo('settings:calendars'));
+      await page.waitForTimeout(300);
+      const settings = await page.evaluate(() => {
+        const root = document.getElementById('calendarFeedsRoot');
+        const sec = document.querySelector('[data-settings-section="calendars"]');
+        return { visible: !!sec && sec.classList.contains('is-active'), text: root.innerText, html: root.innerHTML,
+          from: (document.getElementById('calendarImportFrom') || {}).value,
+          auto: !!root.querySelector('input[type=checkbox]:checked') };
+      });
+      check(settings.visible && /Villa Seyir/.test(settings.text) && /Silinen Misafir/.test(settings.text) && /Takvimden silinmiş/.test(settings.text),
+        'C1. Ayarlar → Takvim eşitleme: villa ve kontrol listesi gorunur', settings.text.slice(0, 300));
+      check(!settings.html.includes(SECRET) && !settings.text.includes(SECRET), 'C2. Gizli anahtar ekranda yazmaz');
+      check(settings.from === '2026-12-01' && settings.auto, 'C3. Baslangic tarihi ve otomatik ekleme gosterilir', settings);
+      if (vp.width < 640) {
+        const ov = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        check(ov <= 1, 'C4. Telefonda takvim ayarlari yatay tasirmaz', ov);
+      }
+
+      // Yoksay: dismissed_reviews yazilir.
+      await page.evaluate(() => { const b = [...document.querySelectorAll('#calendarFeedsRoot button')].find(x => /Yoksay/.test(x.innerText)); b && b.click(); });
+      await page.waitForTimeout(500);
+      check(feedPatches.some(p => Array.isArray(p.dismissed_reviews) && p.dismissed_reviews.length === 1 && /^R:TAKVIM-/.test(p.dismissed_reviews[0])),
+        'C5. Yoksay takvimin yoksayilanlarina yazilir', feedPatches);
+
+      // B. Takvime yeni etkinlik dustu.
+      feedIcs = ics(WITH_NEW);
+      await seed();
+      await page.evaluate(() => runCalendarAutoSync());
+      await page.waitForTimeout(400);
+      check(bookingPosts.length === 1 && bookingPosts[0].guest_name === 'Yeni Misafir' && bookingPosts[0].check_in === '2026-12-02'
+        && /^TAKVIM-/.test(bookingPosts[0].booking_code || '') && Number(bookingPosts[0].gross_amount) === 36000,
+        'B1. Yalniz yeni etkinlik yazilir (takvim kodu, tutar)', bookingPosts.map(b => [b.guest_name, b.check_in, b.booking_code]));
+      check(batchPosts.length === 1 && /^Takvim eşitleme/.test(batchPosts[0].filename) && linkPosts.some(l => l.booking_id === bookingPosts[0].id),
+        'B2. Aktarim kaydi acilir ve rezervasyon baglanir (geri alinabilir)', { batchPosts, links: linkPosts.length });
+      const toast = await page.evaluate(() => window.__msgs.join(' | '));
+      check(/Takvimden 1 yeni rezervasyon eklendi/.test(toast), 'B3. Sonuc mesaji soylenir', toast);
+      // B4. Yazilan kayit LexBnB'ye geldikten sonra: ikinci tur yazmaz, kontrol listesine de dusmez.
+      const yazilan = bookingPosts[0];
+      await seed();
+      await page.evaluate(({ PROP, b }) => {
+        appData.bookings.push({ id: b.id, villa: 'SEYIR', propertyId: PROP, guest: b.guest_name, checkIn: b.check_in, checkOut: b.check_out,
+          gross: Number(b.gross_amount), status: 'CONFIRMED', channel: b.channel, bookingCode: b.booking_code });
+      }, { PROP, b: yazilan });
+      const b4 = await page.evaluate(async () => { await runCalendarAutoSync(); return calendarSyncState.review.map(r => r.kind + ':' + r.bookingId); });
+      check(bookingPosts.length === 1 && !b4.some(x => x.includes(yazilan.id)), 'B4. Kayit LexBnB\'deyken ikinci tur yazmaz ve kontrol listesine dusurmez', { posts: bookingPosts.length, b4 });
+
+      // B5. Eski veriyle calisan ikinci cihaz: ayni satirlarin aktarim izi varsa tur atlanir.
+      const izler = batchPosts.map(b => b.file_hash);
+      await page.unroute('**/rest/v1/finance_import_batches**').catch(() => {});
+      await page.route('**/rest/v1/finance_import_batches**', route => {
+        const u = decodeURIComponent(route.request().url());
+        const seen = izler.some(h => u.includes(h));
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(seen ? { id: 'b0000000-0000-4000-8000-0000000000a1' } : null) });
+      });
+      await seed();
+      const b5 = await page.evaluate(async () => { const r = await runCalendarAutoSync(); return r; });
+      check(bookingPosts.length === 1 && b5 && b5.alreadyImported === true, 'B5. Ayni yeni satirlar daha once aktarildiysa ikinci cihaz yazmaz', { posts: bookingPosts.length, b5 });
+
+      check(errs.filter(e => !/Failed to load resource/.test(e)).length === 0, 'Konsol hatasi yok', errs);
+      await page.close();
+    }
+  } catch (e) {
+    fail++; console.log('[FAIL] calisma hatasi ' + (e && e.stack || e));
+  } finally {
+    await browser.close(); server.close();
+    console.log(`\ncalendar_sync_browser_test: ${pass} passed, ${fail} failed`);
+    process.exit(fail ? 1 : 0);
+  }
+})();

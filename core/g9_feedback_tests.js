@@ -829,7 +829,7 @@ async function gecmisTemizlikDavranisi() {
   check(/temizlikMi \? 'cleaning_tasks'/.test(yaz) && /status: 'DONE'/.test(yaz) && /is_paid: !!v\.paid/.test(yaz)
     && /select\('cleaning_task_id'\)\.limit\(0\)/.test(yaz) && yaz.indexOf("select('cleaning_task_id')") < yaz.indexOf('computeImportContentFingerprint('),
     'L-195h Temizlik cleaning_tasks a "yapildi" yazilir; phase95 yoksa aktarim hic baslamaz');
-  check(/validateCleaningRows/.test(functionBody(app, 'function parseSourceWithMode(')) && /'CLEANING'/.test(functionBody(app, 'function analyzeAndPreviewSource('))
+  check(/validateCleaningRows/.test(functionBody(app, 'function analyzeImportSource(')) && /'CLEANING'/.test(functionBody(app, 'function analyzeAndPreviewSource('))
     && /deleted_cleaning_tasks/.test(functionBody(app, 'async function undoImportBatch(')),
     'L-195i Tur secimi, otomatik algilama ve geri alma ozeti temizligi tanir');
   const html = read('index.html');

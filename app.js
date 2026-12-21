@@ -8006,8 +8006,20 @@ function getImportProperties() {
 }
 
 function parseSourceWithMode(kaynak, mode) {
+  const parsedData = analyzeImportSource(kaynak, mode);
+  if (!parsedData) { uiNotify('İçe aktarma motoru yüklenemedi. Sayfayı yenileyin.'); return; }
+  pendingImportData = parsedData;
+  renderImportPreviewBox();
+}
+
+/**
+ * Kaynagi dogrular ve (takvimse) gruplar; ekrana dokunmaz. Elle aktarim
+ * (parseSourceWithMode) ve takvim esitlemesi (runCalendarAutoSync) ayni
+ * dogrulamadan gecer.
+ */
+function analyzeImportSource(kaynak, mode) {
   const E = getImportEngine();
-  if (!E) { uiNotify('İçe aktarma motoru yüklenemedi. Sayfayı yenileyin.'); return; }
+  if (!E) return null;
 
   let finalMode = mode;
   if (finalMode === 'AUTO') {
@@ -8073,6 +8085,7 @@ function parseSourceWithMode(kaynak, mode) {
       getIcalImport().groupImport(parsedData.result, kaynak, {
         properties: ctx.properties,
         existingBookings: ctx.existingBookings.map(b => ({
+          id: b.id,
           propertyId: b.propertyId || (appData.villas && appData.villas[b.villa] && appData.villas[b.villa].id) || null,
           checkIn: b.checkIn, checkOut: b.checkOut, status: b.status, guest: b.guest,
           gross: b.gross, code: b.bookingCode || b.code || ''
@@ -8081,8 +8094,7 @@ function parseSourceWithMode(kaynak, mode) {
     }
   }
 
-  pendingImportData = parsedData;
-  renderImportPreviewBox();
+  return parsedData;
 }
 
 function renderImportPreviewBox() {
@@ -8397,28 +8409,32 @@ async function writeIcalImportPayments(tenantId, batchId, bagKuruldu, yazilacakl
   return not.trim();
 }
 
-async function applyImportedData() {
-  if (!pendingImportData || !pendingImportData.result) {
-    if (typeof showToast === 'function') showToast('Önce bir dosya seçin.', 'info');
-    return;
+// opts.data: onizlemesiz aktarim (takvim esitlemesi); opts.auto: sessiz mod —
+// soru sorulmaz, donem degistirilmez, sonuc cagirana dondurulur.
+async function applyImportedData(opts) {
+  const auto = !!(opts && opts.auto);
+  const pending = (opts && opts.data) || pendingImportData;
+  if (!pending || !pending.result) {
+    if (!auto && typeof showToast === 'function') showToast('Önce bir dosya seçin.', 'info');
+    return null;
   }
 
   const tenantId = getActiveTenantId();
   try {
     requireCloudForWrite('İçe aktarma', tenantId);
   } catch (e) {
-    if (typeof showToast === 'function') showToast(e.message, 'error');
-    return;
+    if (!auto && typeof showToast === 'function') showToast(e.message, 'error');
+    return null;
   }
 
-  const r = pendingImportData.result;
-  const rezMi = pendingImportData.mode === 'BOOKINGS';
-  const temizlikMi = pendingImportData.mode === 'CLEANING';
+  const r = pending.result;
+  const rezMi = pending.mode === 'BOOKINGS';
+  const temizlikMi = pending.mode === 'CLEANING';
   // icalSkip: takvimden aktarimda LexBnB'de zaten olan/degismis/belirsiz etkinlik.
   const yazilacaklar = (r.validatedRows || []).filter(v => !v.isPotentialDuplicate && !v.hasFileOverlap && !v.hasLedgerOverlap && !v.icalSkip);
   if (yazilacaklar.length === 0) {
-    if (typeof showToast === 'function') showToast('İçe aktarılacak geçerli kayıt yok.', 'info');
-    return;
+    if (!auto && typeof showToast === 'function') showToast('İçe aktarılacak geçerli kayıt yok.', 'info');
+    return auto ? { written: 0, failed: [] } : null;
   }
 
   // Dosya parmak izi: ayni dosya iki kez yuklenmesin. ICERIKTEN uretilir
@@ -8435,9 +8451,19 @@ async function applyImportedData() {
     }
   }
 
-  const parmakIzi = await computeImportContentFingerprint(pendingImportData.mode, r, tenantId);
+  // Takvim esitlemesi: parmak izi yalniz YAZILACAK satirlardan (takvimin geri
+  // kalani her turda degisir). Ayni satirlar daha once yazildiysa tur atlanir.
+  const parmakIzi = auto
+    ? await computeImportContentFingerprint(pending.mode + ':CALENDAR_SYNC', { validatedRows: yazilacaklar, errors: [] }, tenantId)
+    : await computeImportContentFingerprint(pending.mode, r, tenantId);
 
-  if (parmakIzi && supabaseClient) {
+  if (auto && parmakIzi && supabaseClient) {
+    const { data: onceki } = await supabaseClient.from('finance_import_batches')
+      .select('id').eq('tenant_id', tenantId).eq('file_hash', parmakIzi).maybeSingle();
+    if (onceki) return { written: 0, failed: [], alreadyImported: true };
+  }
+
+  if (!auto && parmakIzi && supabaseClient) {
     const { data: onceki } = await supabaseClient.from('finance_import_batches')
       .select('id,filename,imported_at,row_count').eq('tenant_id', tenantId).eq('file_hash', parmakIzi).maybeSingle();
     if (onceki) {
@@ -8447,7 +8473,7 @@ async function applyImportedData() {
     }
   }
 
-  const btn = document.getElementById('importConfirmBtn');
+  const btn = auto ? null : document.getElementById('importConfirmBtn');
   if (btn) { btn.disabled = true; btn.innerText = 'Aktarılıyor… (0/' + yazilacaklar.length + ')'; }
 
   const basarili = [], basarisiz = [];
@@ -8557,7 +8583,7 @@ async function applyImportedData() {
         .insert({
           tenant_id: tenantId,
           file_hash: parmakIzi,
-          filename: String(pendingImportData.fileName || 'dosya').slice(0, 255),
+          filename: String(pending.fileName || 'dosya').slice(0, 255),
           row_count: basarili.length,
           imported_amount: rezMi ? r.totalGross : r.totalAmount
         })
@@ -8565,7 +8591,7 @@ async function applyImportedData() {
         .single();
       if (partiHata) throw partiHata;
       partiKimligi = parti.id;
-      bagKuruldu = await cloudLinkImportBatchRows(tenantId, parti.id, pendingImportData.mode, yeniKayitlar);
+      bagKuruldu = await cloudLinkImportBatchRows(tenantId, parti.id, pending.mode, yeniKayitlar);
     } catch (e) {
       // Kayit tutulamazsa aktarimin KENDISI yine de gecerlidir; kullanici
       // sadece tek tusla geri alamaz. Sessiz kalmiyoruz (asagida soyleniyor).
@@ -8593,6 +8619,15 @@ async function applyImportedData() {
     }
   }
   await refreshImportHistory();
+
+  if (auto) {
+    return { written: basarili.length, failed: basarisiz, paymentsNote: tahsilatNotu, cleaningNote: temizlikUyarisi, undoable: bagKuruldu };
+  }
+  // Takvim esitlemesinin ilk aktarimi onizlemeyle onaylandi: bu takvimlerde
+  // otomatik ekleme acilir (phase143).
+  if (pending.calendarFeedIds && pending.calendarFeedIds.length && basarili.length > 0) {
+    await setCalendarFeedsAutoImport(pending.calendarFeedIds, true);
+  }
 
   // Ice aktarilan kayitlarin bulundugu SON aya gec.
   //
@@ -8638,6 +8673,408 @@ async function applyImportedData() {
           `Eklenen kayıtlar sistemde kaldı. Hatalı satırları dosyanızda düzeltip yeniden yükleyebilirsiniz.` + (tahsilatNotu ? '\n\n' + tahsilatNotu : ''));
     renderImportPreviewBox();
   }
+}
+
+
+// =============================================================
+// TAKVIM ESITLEME (phase143, kullanici 21.12.2026)
+// Worker her mulkun Google Takvim gizli adresini okur (calendar_feeds.ics_text).
+// Uygulama: otomatik eklemesi acik takvimlerdeki YENI etkinlikleri bugunku ice
+// aktarma yolundan yazar (applyImportedData, sessiz mod); baslangic tarihinden
+// once girisi olan etkinlik hic alinmaz. Degisen, eklenemeyen ve takvimden
+// silinen rezervasyonlar "Kontrol et" listesine duser; hicbiri kendiliginden
+// uygulanmaz. Yalniz yonetim + satis yazma + defter yazma yetkisi calistirir.
+// =============================================================
+const CALENDAR_SYNC_INTERVAL_MS = 10 * 60 * 1000;
+let calendarSyncState = { tenantId: null, loaded: false, missing: false, feeds: [], review: [], failures: [], running: false, lastRunAt: 0, timer: null };
+
+// Modul acilista yuklenmez (acilis JS butcesi, L-163): esitleme ya da Ayarlar'daki
+// bolum ilk calistiginda istenir.
+const CALENDAR_SYNC_URL = 'core/calendar_sync.js?v=a42a37dc';
+let calendarSyncLoading = null;
+function loadCalendarSyncModule() {
+  if (getCalendarSync()) return Promise.resolve(true);
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function' || !document.head) return Promise.resolve(false);
+  if (!calendarSyncLoading) {
+    calendarSyncLoading = new Promise(resolve => {
+      const tag = document.createElement('script');
+      tag.src = CALENDAR_SYNC_URL;
+      tag.onload = () => resolve(true);
+      tag.onerror = () => { calendarSyncLoading = null; resolve(false); };
+      document.head.appendChild(tag);
+    });
+  }
+  return calendarSyncLoading;
+}
+
+function getCalendarSync() {
+  if (typeof CalendarSync !== 'undefined') return CalendarSync;
+  if (typeof window !== 'undefined' && window.CalendarSync) return window.CalendarSync;
+  if (typeof require === 'function') {
+    try { return require('./core/calendar_sync.js'); } catch (e) { /* tarayici */ }
+  }
+  return null;
+}
+
+function calendarSyncStateFor(tenantId) {
+  if (calendarSyncState.tenantId !== tenantId) {
+    const timer = calendarSyncState.timer;
+    calendarSyncState = { tenantId, loaded: false, missing: false, feeds: [], review: [], failures: [], running: false, lastRunAt: 0, timer };
+  }
+  return calendarSyncState;
+}
+
+function canRunCalendarSync() {
+  const role = activeTenant?.role;
+  return !!(supabaseClient && isCloudTenant(getActiveTenantId()) && canManageTenantRole(role) && canWriteSalesRole(role) && canWriteLedgerRole(role));
+}
+
+function defaultCalendarImportFrom() {
+  return String(getTodayStr()).slice(0, 7) + '-01';
+}
+
+async function loadCalendarFeeds() {
+  const tenantId = getActiveTenantId();
+  const st = calendarSyncStateFor(tenantId);
+  if (!supabaseClient || !isCloudTenant(tenantId) || !canManageTenantRole(activeTenant?.role)) { st.feeds = []; return false; }
+  const { data, error } = await supabaseClient.from('calendar_feeds').select('*').eq('tenant_id', tenantId);
+  if (error) {
+    st.missing = isMissingSchemaError(error);
+    if (!st.missing) console.warn('Takvimler okunamadı:', error.message);
+    st.feeds = [];
+    return false;
+  }
+  st.missing = false;
+  st.loaded = true;
+  st.feeds = data || [];
+  return true;
+}
+
+/** Takvimleri ice aktarma kaynagina cevirir, dogrular ve "Kontrol et" listesini kurar. */
+function buildCalendarAnalysis(feeds) {
+  const CS = getCalendarSync();
+  const ical = getIcalImport();
+  if (!CS || !ical) return null;
+  const props = getImportProperties();
+  const list = CS.readableFeeds(feeds).map(feed => {
+    const property = props.find(p => p.id === feed.property_id);
+    if (!property) return null;
+    return { feed, property, src: CS.feedSource(feed, property, ical, { channels: getBookingChannelCatalog(), properties: props }) };
+  }).filter(Boolean);
+  if (!list.length) return null;
+  const kaynak = ical.mergeSources(list.map(x => x.src), 'Takvim eşitleme');
+  const parsed = analyzeImportSource(kaynak, 'BOOKINGS');
+  if (!parsed || !parsed.result) return null;
+  parsed.calendarFeedIds = list.map(x => x.feed.id);
+  const rowsByNum = new Map(kaynak.rows.map((row, i) => [i + 2, row]));
+  const review = CS.reviewItems({
+    groups: parsed.result.icalGroups || {},
+    rowsByNum,
+    feedSources: list.map(x => ({ feed: x.feed, property: x.property, codes: x.src.codes, importFrom: x.src.importFrom })),
+    bookings: (appData && appData.bookings) || []
+  });
+  return { parsed, review, list };
+}
+
+async function runCalendarAutoSync() {
+  const tenantId = getActiveTenantId();
+  const st = calendarSyncStateFor(tenantId);
+  if (st.running || !canRunCalendarSync()) return null;
+  st.running = true;
+  let result = null;
+  try {
+    if (!(await loadCalendarSyncModule())) return null;
+    if (!(await loadCalendarFeeds())) return null;
+    const autoFeeds = st.feeds.filter(f => f.auto_import && f.is_active !== false);
+    let analysis = autoFeeds.length ? buildCalendarAnalysis(autoFeeds) : null;
+    const yeni = analysis ? ((analysis.parsed.result.icalGroups || {}).NEW || []).length : 0;
+    if (analysis && yeni > 0) {
+      analysis.parsed.fileName = `Takvim eşitleme · ${getTodayStr()}`;
+      result = await applyImportedData({ data: analysis.parsed, auto: true });
+      if (getActiveTenantId() !== tenantId) return null;
+      // Baska bir cihaz ayni etkinligi az once yazdiysa kod tekilligi (23505)
+      // ikinci kaydi reddeder: bu bir hata degil, sessiz gecilir.
+      st.failures = ((result && result.failed) || []).filter(f => !/23505|duplicate key|uq_|unique/i.test(String(f.mesaj || '')));
+      if (result && result.written > 0) {
+        analysis = buildCalendarAnalysis(autoFeeds);
+        renderAll();
+        if (typeof showToast === 'function') {
+          showToast(`Takvimden ${result.written} yeni rezervasyon eklendi.${result.paymentsNote ? ' ' + result.paymentsNote : ''}`, 'success');
+        }
+      }
+    }
+    st.review = analysis ? analysis.review : [];
+    st.lastRunAt = Date.now();
+    renderCalendarSyncSurfaces();
+    return result;
+  } catch (e) {
+    console.warn('Takvim eşitleme:', e && e.message ? e.message : e);
+    return null;
+  } finally {
+    st.running = false;
+  }
+}
+
+function scheduleCalendarAutoSync() {
+  if (typeof window === 'undefined') return;
+  const st = calendarSyncState;
+  if (!st.timer) {
+    st.timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      runCalendarAutoSync().catch(() => {});
+    }, CALENDAR_SYNC_INTERVAL_MS);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && Date.now() - calendarSyncState.lastRunAt > CALENDAR_SYNC_INTERVAL_MS) {
+          runCalendarAutoSync().catch(() => {});
+        }
+      });
+    }
+  }
+  setTimeout(() => { runCalendarAutoSync().catch(() => {}); }, 1500);
+}
+
+function renderCalendarSyncSurfaces() {
+  renderCalendarFeedSettings();
+  renderCalendarReviewBanner();
+}
+
+/** Rezervasyonlar ekraninin ustu: kontrol bekleyen takvim kaydi varsa tek satir. */
+function renderCalendarReviewBanner() {
+  if (typeof document === 'undefined') return;
+  const el = document.getElementById('calendarReviewBanner');
+  if (!el) return;
+  const st = calendarSyncStateFor(getActiveTenantId());
+  const n = st.review.length + st.failures.length;
+  if (!n || !canManageTenantRole(activeTenant?.role)) { el.hidden = true; el.innerHTML = ''; return; }
+  el.hidden = false;
+  el.innerHTML = `<span>Takvim: <strong>${n}</strong> kayıt kontrol bekliyor (değişmiş, eklenemeyen ya da takvimden silinmiş).</span> <button type="button" class="lex-link-inline" data-onclick="goTo('settings:calendars')">Kontrol et</button>`;
+}
+
+function calendarReviewKindLabel(kind) {
+  return kind === 'CHANGED' ? 'Takvimde değişmiş' : kind === 'REMOVED' ? 'Takvimden silinmiş' : 'Eklenemedi';
+}
+
+function renderCalendarFeedSettings() {
+  if (typeof document === 'undefined') return;
+  const root = document.getElementById('calendarFeedsRoot');
+  if (!root) return;
+  const CS = getCalendarSync();
+  const st = calendarSyncStateFor(getActiveTenantId());
+  if (st.missing) {
+    root.innerHTML = '<p class="sub-text">Takvim eşitleme için veritabanı göçü (phase143) henüz uygulanmadı.</p>';
+    return;
+  }
+  if (!st.loaded) {
+    root.innerHTML = '<p class="sub-text">Takvimler yükleniyor…</p>';
+    return;
+  }
+  const props = getImportProperties();
+  const byProp = new Map(st.feeds.map(f => [f.property_id, f]));
+  const from = (st.feeds.find(f => f.import_from) || {}).import_from || defaultCalendarImportFrom();
+  const now = Date.now();
+  const rows = props.map(p => {
+    const f = byProp.get(p.id);
+    if (!f) {
+      return `<tr><td><strong>${escapeHtml(p.name)}</strong></td>
+        <td colspan="2"><input type="url" class="form-control" data-calendar-url-for="${escapeHtml(p.id)}" autocomplete="off" spellcheck="false" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" aria-label="${escapeHtml(p.name)} takvim adresi"></td>
+        <td style="text-align:right"><button type="button" class="btn btn-primary btn-sm" data-onclick="saveCalendarFeed(decodeURIComponent('${encodeActionArg(p.id)}'))">Kaydet</button></td></tr>`;
+    }
+    const s = CS ? CS.feedStatus(f, now) : { level: '', text: '' };
+    return `<tr><td><strong>${escapeHtml(p.name)}</strong><div class="sub-text">${escapeHtml(CS ? CS.maskFeedUrl(f.feed_url) : '')}</div></td>
+      <td><span class="calendar-feed-status calendar-feed-status--${escapeHtml(s.level)}">${escapeHtml(s.text)}</span></td>
+      <td><label class="calendar-feed-auto"><input type="checkbox" ${f.auto_import ? 'checked' : ''} data-onchange="toggleCalendarFeedAuto(decodeURIComponent('${encodeActionArg(f.id)}'), this.checked)"> Yeni rezervasyonları kendiliğinden ekle</label></td>
+      <td style="text-align:right; white-space:nowrap;"><button type="button" class="btn btn-secondary btn-sm" data-onclick="editCalendarFeedUrl(decodeURIComponent('${encodeActionArg(f.id)}'))">Adresi değiştir</button> <button type="button" class="btn btn-secondary btn-sm" data-onclick="removeCalendarFeed(decodeURIComponent('${encodeActionArg(f.id)}'))">Kaldır</button></td></tr>`;
+  }).join('');
+  const reviewRows = st.review.map(item => {
+    const open = item.bookingId ? `<button type="button" class="btn btn-secondary btn-sm" data-onclick="openBookingDetailsPanel(decodeURIComponent('${encodeActionArg(item.bookingId)}'))">Rezervasyonu aç</button> ` : '';
+    const gross = item.gross === null || item.gross === undefined || !Number.isFinite(Number(item.gross)) ? '—' : `₺${Number(item.gross).toLocaleString('tr-TR', { maximumFractionDigits: 2 })}`;
+    return `<tr><td>${escapeHtml(calendarReviewKindLabel(item.kind))}</td><td>${escapeHtml(item.villa || '—')}</td><td>${escapeHtml(item.guest || '—')}</td>
+      <td>${escapeHtml(`${item.checkIn || '—'} → ${item.checkOut || '—'}`)}</td><td>${escapeHtml(gross)}</td><td>${escapeHtml(item.reason || '')}</td>
+      <td style="text-align:right; white-space:nowrap;">${open}<button type="button" class="btn btn-secondary btn-sm" data-onclick="dismissCalendarReview(decodeURIComponent('${encodeActionArg(item.feedId || '')}'), decodeURIComponent('${encodeActionArg(item.key)}'))">Yoksay</button></td></tr>`;
+  }).join('');
+  const failRows = st.failures.map(f => `<li>Satır ${escapeHtml(String(f.rowNum))}: ${escapeHtml(kullaniciMesaji(String(f.mesaj || '')))}</li>`).join('');
+  const hasFeeds = st.feeds.length > 0;
+  root.innerHTML = `
+    <div class="calendar-feed-from">
+      <div class="form-group"><label for="calendarImportFrom">Bu tarihten önce girişi olan rezervasyonları alma</label>
+        <input type="date" id="calendarImportFrom" value="${escapeHtml(from)}"></div>
+      <button type="button" class="btn btn-secondary btn-sm" data-onclick="saveCalendarImportFrom()" ${hasFeeds ? '' : 'disabled'}>Tarihi kaydet</button>
+    </div>
+    <div class="table-responsive"><table class="data-table mobile-cards calendar-feeds-table">
+      <thead><tr><th>Villa</th><th>Durum</th><th>Otomatik</th><th style="text-align:right">İşlem</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="4" class="empty-state">Önce bir mülk ekleyin.</td></tr>'}</tbody>
+    </table></div>
+    <div class="calendar-feed-actions">
+      <button type="button" class="btn btn-primary btn-sm" data-onclick="previewCalendarFeeds()" ${hasFeeds ? '' : 'disabled'}>Takvimleri önizle ve aktar</button>
+      <span class="sub-text">Önizleme hiçbir şey yazmaz. İlk aktarımı onaylayınca o takvimlerde otomatik ekleme açılır.</span>
+    </div>
+    <details class="calendar-feed-help"><summary>Gizli adres nerede?</summary>
+      <ol class="sub-text">
+        <li>Bilgisayarda Google Takvim'i açın; soldaki listede villanın takviminin üzerine gelip <strong>⋮ → Ayarlar ve paylaşım</strong>'a tıklayın.</li>
+        <li><strong>Takvimi entegre et</strong> bölümündeki <strong>iCal biçimindeki gizli adres</strong>'i kopyalayıp buraya yapıştırın.</li>
+        <li>Bu adres bir anahtardır: bilen herkes takvimi okuyabilir. Paylaşmayın; sızarsa aynı yerden sıfırlayıp yenisini buraya yapıştırın.</li>
+      </ol>
+    </details>
+    <h3 class="calendar-review-title">Kontrol et${st.review.length ? ` (${st.review.length})` : ''}</h3>
+    ${failRows ? `<p class="sub-text">Son eşitlemede yazılamayan kayıtlar:</p><ul class="sub-text">${failRows}</ul>` : ''}
+    ${reviewRows
+      ? `<p class="sub-text">Bunlar kendiliğinden değiştirilmez. Rezervasyonu açıp düzeltin ya da iptal edin; gerekmiyorsa yoksayın.</p>
+         <div class="table-responsive"><table class="data-table mobile-cards"><thead><tr><th>Durum</th><th>Villa</th><th>Misafir</th><th>Giriş → Çıkış</th><th>Brüt</th><th>Neden</th><th style="text-align:right">İşlem</th></tr></thead><tbody>${reviewRows}</tbody></table></div>`
+      : `<p class="sub-text">${hasFeeds ? 'Kontrol bekleyen kayıt yok.' : 'Takvim eklenince burada görünür.'}</p>`}`;
+  const mobil = typeof window !== 'undefined' && window.LexbnbMobileShell;
+  if (mobil && root.querySelectorAll) root.querySelectorAll('table.mobile-cards').forEach(t => mobil.tabloyuEtiketle(t));
+}
+
+async function ensureCalendarFeedsLoaded() {
+  await loadCalendarSyncModule();
+  const st = calendarSyncStateFor(getActiveTenantId());
+  if (st.loaded || st.missing) { renderCalendarFeedSettings(); return; }
+  await loadCalendarFeeds();
+  if (st.loaded) {
+    const a = buildCalendarAnalysis(st.feeds.filter(f => f.auto_import && f.is_active !== false));
+    st.review = a ? a.review : [];
+  }
+  renderCalendarSyncSurfaces();
+}
+
+async function saveCalendarFeed(propertyId) {
+  const tenantId = getActiveTenantId();
+  if (!canManageTenantRole(activeTenant?.role)) return false;
+  try { requireCloudForWrite('Takvim adresi kaydetme', tenantId); } catch (e) { showToast(e.message, 'error'); return false; }
+  await loadCalendarSyncModule();
+  const CS = getCalendarSync();
+  const input = Array.from(document.querySelectorAll('[data-calendar-url-for]')).find(el => el.getAttribute('data-calendar-url-for') === String(propertyId));
+  const url = CS.normalizeFeedUrl(input ? input.value : '');
+  if (!CS.isFeedUrl(url)) {
+    showToast('Bu bir Google Takvim iCal adresi değil. "iCal biçimindeki gizli adres"i kopyalayın (…/basic.ics ile biter).', 'error');
+    return false;
+  }
+  const st = calendarSyncStateFor(tenantId);
+  const fromEl = document.getElementById('calendarImportFrom');
+  const from = (fromEl && /^\d{4}-\d{2}-\d{2}$/.test(fromEl.value)) ? fromEl.value : ((st.feeds.find(f => f.import_from) || {}).import_from || defaultCalendarImportFrom());
+  const { error } = await supabaseClient.from('calendar_feeds').insert({
+    tenant_id: tenantId, property_id: propertyId, feed_url: url, import_from: from, auto_import: false, is_active: true
+  });
+  if (error) {
+    showToast(isMissingSchemaError(error) ? 'Takvim eşitleme için veritabanı göçü (phase143) henüz uygulanmadı.' : 'Takvim kaydedilemedi: ' + kullaniciMesaji(error.message), 'error');
+    return false;
+  }
+  await loadCalendarFeeds();
+  renderCalendarSyncSurfaces();
+  showToast('Takvim kaydedildi. Birkaç dakika içinde okunur; sonra "Takvimleri önizle ve aktar" ile ilk aktarımı yapın.', 'success');
+  return true;
+}
+
+async function updateCalendarFeedRow(feedId, patch, okMessage) {
+  const tenantId = getActiveTenantId();
+  if (!canManageTenantRole(activeTenant?.role)) return false;
+  try { requireCloudForWrite('Takvim ayarı', tenantId); } catch (e) { showToast(e.message, 'error'); return false; }
+  const { data, error } = await supabaseClient.from('calendar_feeds').update(patch).eq('id', feedId).eq('tenant_id', tenantId).select('id');
+  if (error || !data || !data.length) {
+    showToast('Takvim ayarı kaydedilemedi: ' + kullaniciMesaji(error ? error.message : 'kayıt bulunamadı'), 'error');
+    await loadCalendarFeeds();
+    renderCalendarSyncSurfaces();
+    return false;
+  }
+  await loadCalendarFeeds();
+  const st = calendarSyncStateFor(tenantId);
+  const a = buildCalendarAnalysis(st.feeds.filter(f => f.auto_import && f.is_active !== false));
+  st.review = a ? a.review : [];
+  renderCalendarSyncSurfaces();
+  if (okMessage) showToast(okMessage, 'success');
+  return true;
+}
+
+async function setCalendarFeedsAutoImport(feedIds, on) {
+  const tenantId = getActiveTenantId();
+  if (!supabaseClient || !feedIds || !feedIds.length) return false;
+  const { error } = await supabaseClient.from('calendar_feeds').update({ auto_import: !!on }).in('id', feedIds).eq('tenant_id', tenantId);
+  if (error) { console.warn('Otomatik ekleme açılamadı:', error.message); return false; }
+  await loadCalendarFeeds();
+  renderCalendarSyncSurfaces();
+  return true;
+}
+
+async function toggleCalendarFeedAuto(feedId, on) {
+  return updateCalendarFeedRow(feedId, { auto_import: !!on }, on ? 'Bu takvimdeki yeni rezervasyonlar kendiliğinden eklenecek.' : 'Otomatik ekleme kapatıldı.');
+}
+
+async function editCalendarFeedUrl(feedId) {
+  await loadCalendarSyncModule();
+  const CS = getCalendarSync();
+  const url = await uiAskText({ title: 'Takvim adresini değiştir', label: 'iCal biçimindeki gizli adres', value: '', okText: 'Kaydet' });
+  if (url === null || url === undefined) return false;
+  const clean = CS.normalizeFeedUrl(url);
+  if (!CS.isFeedUrl(clean)) {
+    showToast('Bu bir Google Takvim iCal adresi değil (…/basic.ics ile biter).', 'error');
+    return false;
+  }
+  return updateCalendarFeedRow(feedId, { feed_url: clean }, 'Adres değişti. Yeni takvim okununca önce önizleyin; otomatik ekleme kapatıldı.');
+}
+
+async function removeCalendarFeed(feedId) {
+  if (!(await uiAskConfirm({ message: 'Bu takvim eşitlemeden çıkarılsın mı? Daha önce eklenen rezervasyonlar silinmez.', okText: 'Kaldır', danger: true }))) return false;
+  const tenantId = getActiveTenantId();
+  try { requireCloudForWrite('Takvim kaldırma', tenantId); } catch (e) { showToast(e.message, 'error'); return false; }
+  const { data, error } = await supabaseClient.from('calendar_feeds').delete().eq('id', feedId).eq('tenant_id', tenantId).select('id');
+  if (error || !data || !data.length) { showToast('Takvim kaldırılamadı: ' + kullaniciMesaji(error ? error.message : 'kayıt bulunamadı'), 'error'); return false; }
+  await loadCalendarFeeds();
+  const st = calendarSyncStateFor(tenantId);
+  const a = buildCalendarAnalysis(st.feeds.filter(f => f.auto_import && f.is_active !== false));
+  st.review = a ? a.review : [];
+  renderCalendarSyncSurfaces();
+  showToast('Takvim kaldırıldı.', 'success');
+  return true;
+}
+
+async function saveCalendarImportFrom() {
+  const tenantId = getActiveTenantId();
+  if (!canManageTenantRole(activeTenant?.role)) return false;
+  const el = document.getElementById('calendarImportFrom');
+  const value = el ? el.value : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) { showToast('Geçerli bir tarih seçin.', 'error'); return false; }
+  try { requireCloudForWrite('Takvim başlangıç tarihi', tenantId); } catch (e) { showToast(e.message, 'error'); return false; }
+  const { error } = await supabaseClient.from('calendar_feeds').update({ import_from: value }).eq('tenant_id', tenantId);
+  if (error) { showToast('Tarih kaydedilemedi: ' + kullaniciMesaji(error.message), 'error'); return false; }
+  await loadCalendarFeeds();
+  const st = calendarSyncStateFor(tenantId);
+  const a = buildCalendarAnalysis(st.feeds.filter(f => f.auto_import && f.is_active !== false));
+  st.review = a ? a.review : [];
+  renderCalendarSyncSurfaces();
+  showToast(`Başlangıç ${value}: bundan önce girişi olan rezervasyonlar alınmayacak.`, 'success');
+  return true;
+}
+
+/** Elle ilk aktarim: butun okunmus takvimler bugunku onizleme penceresinde. */
+async function previewCalendarFeeds() {
+  if (!canRunCalendarSync()) { showToast('Takvimden aktarım için yönetim, satış ve finans yazma yetkisi gerekir.', 'error'); return false; }
+  await loadCalendarSyncModule();
+  await loadCalendarFeeds();
+  const st = calendarSyncStateFor(getActiveTenantId());
+  const CS = getCalendarSync();
+  const okunan = CS.readableFeeds(st.feeds);
+  if (!okunan.length) {
+    showToast('Henüz okunmuş takvim yok. Adres kaydedildikten sonra birkaç dakika bekleyin.', 'info');
+    renderCalendarSyncSurfaces();
+    return false;
+  }
+  const a = buildCalendarAnalysis(okunan);
+  if (!a) { showToast('Takvimler okunamadı.', 'error'); return false; }
+  a.parsed.fileName = `Takvim eşitleme · ${getTodayStr()}`;
+  openImportModal();
+  pendingImportData = a.parsed;
+  renderImportPreviewBox();
+  return true;
+}
+
+async function dismissCalendarReview(feedId, key) {
+  const st = calendarSyncStateFor(getActiveTenantId());
+  const feed = st.feeds.find(f => f.id === feedId);
+  if (!feed) return false;
+  const list = Array.isArray(feed.dismissed_reviews) ? feed.dismissed_reviews.slice() : [];
+  if (!list.includes(key)) list.push(key);
+  return updateCalendarFeedRow(feedId, { dismissed_reviews: list.slice(-2000) }, 'Yoksayıldı.');
 }
 
 
@@ -12434,6 +12871,7 @@ async function renderSettingsWorkspace() {
   renderSettingsExpenseCategories();
   renderSettingsIncomeCategories();
   renderSettingsLeadSources();
+  ensureCalendarFeedsLoaded().catch(e => console.warn('Takvimler:', e && e.message));
   // renderAll her cagrida 4 katalog istiyordu (L-148d). Yazmalar ve sekme
   // acilisi kendi yuklemesini yapar; burada 60 sn onbellek yeter.
   const tenantId = getActiveTenantId();
@@ -17626,6 +18064,7 @@ async function handleAuthenticatedSession(u) {
     } else {
       await loadTenantAppData(activeTenantId);
       subscribeTenantRealtime(activeTenantId);
+      scheduleCalendarAutoSync();
     }
 
     // Mülk sayısı 0 ise Onboarding modalını aç

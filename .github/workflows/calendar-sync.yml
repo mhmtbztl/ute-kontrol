@@ -1,0 +1,33 @@
+name: Calendar sync
+
+# Takvim esitleme (phase143): her mulkun Google Takvim gizli iCal adresi
+# okunur ve calendar_feeds.ics_text'e yazilir. Rezervasyon yazilmaz; yeni
+# etkinlikler uygulamada bugunku ice aktarma yolundan gecer.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: calendar-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Read villa calendars into calendar_feeds
+        run: npm run calendar:sync
