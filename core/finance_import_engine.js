@@ -633,7 +633,9 @@ function validateBookingRows(rawRows = [], columnMap = {}, context = {}) {
     const paxHam = columnMap.pax ? raw[columnMap.pax] : undefined;
     let pax = null;
     if (paxHam === undefined || paxHam === null || String(paxHam).trim() === '') {
-      satirHata.push('Kişi sayısı boş.');
+      // Takvimden aktarimda kisi sayisi yazmaz: bos = belirtilmedi (phase131),
+      // uydurulmaz. Dosya aktariminda zorunlu kalir (L-305).
+      if (!context.paxOptional) satirHata.push('Kişi sayısı boş.');
     } else {
       pax = Number(String(paxHam).replace(/[^\d]/g, ''));
       if (!isFinite(pax) || pax <= 0) { satirHata.push(`Kişi sayısı anlaşılamadı: "${paxHam}"`); pax = null; }

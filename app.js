@@ -7473,7 +7473,16 @@ function buildImportSource(bytes, fileName) {
   }
 
   if (E.detectImportSourceKind(bytes) === 'TEXT') {
-    const cozulmus = E.parseCSV(E.decodeImportText(bytes));
+    const metin = E.decodeImportText(bytes);
+    const takvim = getIcalImport();
+    if (takvim && takvim.isIcs(metin)) {
+      // Takvimden aktarim: etkinlikler rezervasyon sablonu satirlarina cevrilir,
+      // gerisi (dogrulama, onizleme, yazma, geri alma) ayni yoldan gecer.
+      const ics = takvim.toImportSource(metin, { channels: getBookingChannelCatalog(), properties: getImportProperties() });
+      if (ics.rows.length > IMPORT_MAX_ROWS) throw importSinirHatasi(ics.rows.length);
+      return takvim.mergeSources([{ ...ics, fileName }], fileName);
+    }
+    const cozulmus = E.parseCSV(metin);
     if ((cozulmus.rows || []).length > IMPORT_MAX_ROWS) throw importSinirHatasi(cozulmus.rows.length);
     return {
       kind: 'CSV',
@@ -7593,8 +7602,49 @@ function readImportFile(file) {
   reader.readAsArrayBuffer(file);
 }
 
+function getIcalImport() {
+  if (typeof IcalBookingImport !== 'undefined') return IcalBookingImport;
+  if (typeof window !== 'undefined' && window.IcalBookingImport) return window.IcalBookingImport;
+  if (typeof require === 'function') {
+    try { return require('./core/ical_booking_import.js'); } catch (e) { /* tarayici */ }
+  }
+  return null;
+}
+
+/**
+ * Birden cok dosya: her villanin takvimi ayri .ics dosyasidir (Google
+ * Takvim disa aktarimi). Hepsi takvim dosyasi olmalidir; tek onizlemede
+ * birlesir. Tek dosya eski yoldan gecer.
+ */
+function readImportFiles(fileList) {
+  const dosyalar = Array.from(fileList || []).filter(Boolean);
+  if (dosyalar.length <= 1) { readImportFile(dosyalar[0]); return; }
+  const toplam = dosyalar.reduce((t, f) => t + (f.size || 0), 0);
+  if (toplam > IMPORT_MAX_BYTES) {
+    uiNotify(`Dosyalar çok büyük (${(toplam / 1048576).toFixed(1)} MB). En fazla ${IMPORT_MAX_BYTES / 1048576} MB içe aktarılabilir.`);
+    return;
+  }
+  const oku = f => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = evt => resolve(new Uint8Array(evt.target.result));
+    reader.onerror = () => reject(new Error(`${f.name} okunamadı.`));
+    reader.readAsArrayBuffer(f);
+  });
+  Promise.all(dosyalar.map(oku)).then(liste => {
+    const kaynaklar = liste.map((bytes, i) => buildImportSource(bytes, dosyalar[i].name));
+    if (kaynaklar.some(k => k.kind !== 'ICS')) {
+      throw new Error('Birden çok dosya yalnız takvim dosyaları (.ics) için seçilebilir. Excel/CSV dosyasını tek başına yükleyin.');
+    }
+    const takvim = getIcalImport();
+    analyzeAndPreviewSource(takvim.mergeSources(kaynaklar, dosyalar.map(f => f.name).join(', ')));
+  }).catch(err => {
+    console.error('File parsing error:', err);
+    uiNotify('Dosya okunurken bir hata oluştu: ' + (err.message || 'Bilinmeyen format'));
+  });
+}
+
 function handleFileImport(e) {
-  readImportFile(e.target.files && e.target.files[0]);
+  readImportFiles(e.target.files);
 }
 
 /**
@@ -7625,8 +7675,7 @@ function initImportDropzone() {
     dur(ev);
     zone.classList.remove('dropzone-active');
     const dt = ev.dataTransfer;
-    const dosya = dt && dt.files && dt.files[0];
-    if (dosya) readImportFile(dosya);
+    if (dt && dt.files && dt.files.length) readImportFiles(dt.files);
   });
 
   ['dragover', 'drop'].forEach(t => window.addEventListener(t, (ev) => {
@@ -7635,6 +7684,12 @@ function initImportDropzone() {
 }
 
 function analyzeAndPreviewSource(kaynak) {
+  if (kaynak && kaynak.kind === 'ICS') {
+    const secici = document.getElementById('importModeSelect');
+    if (secici) secici.value = 'BOOKINGS';
+    parseSourceWithMode(kaynak, 'BOOKINGS');
+    return;
+  }
   const sheetNames = (kaynak.sheetNames || []).map(s => String(s).trim().toUpperCase());
   let detectedType = 'GENERIC';
 
@@ -7871,6 +7926,8 @@ async function undoImportBatch(batchId) {
   await loadTenantAppData(tenantId);
 
   const silinen = (data.deleted_bookings || 0) + (data.deleted_expenses || 0) + (data.deleted_cleaning_tasks || 0);
+  // phase141: aktarilan tahsilatlar rezervasyonla birlikte silinir; ayri kayit sayilmaz.
+  const tahsilatEki = data.deleted_payments > 0 ? ` (${data.deleted_payments} tahsilatıyla birlikte)` : '';
   // Aktarimin degistirdigi donem hala seciliyse eskisine donulur (L-291).
   let donemNotu = '';
   if (importPeriodMemory && importPeriodMemory.batchId === batchId && currentFilter.period === importPeriodMemory.movedTo) {
@@ -7883,13 +7940,13 @@ async function undoImportBatch(batchId) {
   }
   await refreshImportHistory();
   // Sonuc pencerede yazar (L-291): bolum kayboluyor, toast pencerenin arkasinda kaliyordu.
-  setImportHistoryMessage(`${silinen} kayıt geri alındı.${data.skipped_modified > 0 ? ` ${data.skipped_modified} kayıt elle düzenlendiği için silinmedi.` : ''}${donemNotu}`, 'success');
+  setImportHistoryMessage(`${silinen} kayıt geri alındı${tahsilatEki}.${data.skipped_modified > 0 ? ` ${data.skipped_modified} kayıt elle düzenlendiği için silinmedi.` : ''}${donemNotu}`, 'success');
   if (data.skipped_modified > 0) {
     uiNotify(`${silinen} kayıt silindi.\n\n${data.skipped_modified} kayıt SİLİNMEDİ: ` +
       'aktarımdan sonra elle düzenlenmişler. Onlar artık aktarılan veri değil, ' +
       'sizin düzenlemeniz; istiyorsanız tek tek silebilirsiniz.');
   } else if (typeof showToast === 'function') {
-    showToast(`${silinen} kayıt geri alındı.`, 'success');
+    showToast(`${silinen} kayıt geri alındı${tahsilatEki}.`, 'success');
   }
 }
 
@@ -7978,7 +8035,10 @@ function parseSourceWithMode(kaynak, mode) {
   if (finalMode === 'COMPANY_REPORT' || finalMode === 'UNKNOWN') {
     parsedData.result = null;   // onizleme kutusu kendi mesajini yazar
   } else {
+    const takvimMi = kaynak.kind === 'ICS';
     const ctx = {
+      // Takvim notu kisi sayisi tasimaz: bos = belirtilmedi (uydurulmaz).
+      paxOptional: takvimMi,
       properties: getImportProperties(),
       existingBookings: (appData && appData.bookings) || [],
       // L-304: gider de defterdeki kayda karsi mukerrer denetlenir.
@@ -8007,6 +8067,18 @@ function parseSourceWithMode(kaynak, mode) {
       : finalMode === 'CLEANING'
         ? E.validateCleaningRows(rawRows, parsedData.columnMap, ctx)
         : E.validateExpenseRows(rawRows, parsedData.columnMap, ctx);
+    if (takvimMi && finalMode === 'BOOKINGS' && getIcalImport()) {
+      // Mukerrer engeli (kullanici 18.12.2026): takvim daha once aktarildi,
+      // saticilar yazmaya devam ediyor. Yalniz LexBnB'de olmayan etkinlik yazilir.
+      getIcalImport().groupImport(parsedData.result, kaynak, {
+        properties: ctx.properties,
+        existingBookings: ctx.existingBookings.map(b => ({
+          propertyId: b.propertyId || (appData.villas && appData.villas[b.villa] && appData.villas[b.villa].id) || null,
+          checkIn: b.checkIn, checkOut: b.checkOut, status: b.status, guest: b.guest,
+          gross: b.gross, code: b.bookingCode || b.code || ''
+        }))
+      });
+    }
   }
 
   pendingImportData = parsedData;
@@ -8073,9 +8145,15 @@ function renderImportPreviewBox() {
     : temizlikMi
       ? { date: 'Tarih', property: 'Villa', amount: 'Tutar' }
       : { date: 'Tarih', category: 'Kategori', amount: 'Tutar' };
+  if (r.icalGroups) delete zorunlu.pax;   // takvim notu kisi sayisi tasimaz
   const eksikSutun = Object.keys(zorunlu).filter(k => !pendingImportData.columnMap[k]).map(k => zorunlu[k]);
 
-  const yazilacak = (r.validatedRows || []).filter(v => !v.isPotentialDuplicate && !v.hasFileOverlap && !v.hasLedgerOverlap).length;
+  const yazilacak = (r.validatedRows || []).filter(v => !v.isPotentialDuplicate && !v.hasFileOverlap && !v.hasLedgerOverlap && !v.icalSkip).length;
+
+  if (r.icalGroups) {
+    renderIcalImportPreview(r, { badge, stats, thead, tbody, btn, tl, yazilacak });
+    return;
+  }
 
   if (stats) {
     const p = [`${r.totalRows} satır okundu`];
@@ -8181,6 +8259,64 @@ function renderImportPreviewBox() {
   }
 }
 
+/**
+ * Takvimden aktarim onizlemesi (kullanici 18.12.2026). Gruplar: yeni (yazilir),
+ * belirsiz, degismis, zaten var, LexBnB'de iptal, toplu ozette. Yalniz yeni
+ * grup yazilir; diger gruplar nedeniyle listelenir, hicbiri ciroya ikinci kez girmez.
+ */
+function renderIcalImportPreview(r, ui) {
+  const takvim = getIcalImport();
+  const g = r.icalGroups;
+  const { badge, stats, thead, tbody, btn, tl, yazilacak } = ui;
+  if (badge) { badge.innerText = 'Takvimden Aktarım'; badge.className = 'badge badge-purple'; }
+  if (stats) {
+    const p = [`${r.totalRows} takvim etkinliği okundu`];
+    takvim.GROUP_ORDER.forEach(k => { if (g[k].length) p.push(`${g[k].length} ${takvim.GROUP_LABEL[k].split(' — ')[0].toLocaleLowerCase('tr-TR')}`); });
+    if (r.icalSkipped && r.icalSkipped.length) p.push(`${r.icalSkipped.length} etkinlik atlandı (takvimde iptal ya da tekrarlayan)`);
+    const yeniToplam = g.NEW.reduce((t, x) => t + (Number(x.gross) || 0), 0);
+    if (g.NEW.length) p.push(`eklenecek brüt ${tl(yeniToplam)} TL`);
+    stats.innerText = p.join(' · ');
+  }
+  const basliklar = ['Grup', 'Villa', 'Misafir', 'Giriş → Çıkış', 'Brüt (₺)', 'Ödeme', 'Not / neden'];
+  if (thead) thead.innerHTML = '<tr>' + basliklar.map(h => '<th>' + escapeHtml(h) + '</th>').join('') + '</tr>';
+  if (tbody) {
+    tbody.innerHTML = '';
+    const renk = { NEW: '', UNCLEAR: 'rgba(255, 159, 10,0.10)', CHANGED: 'rgba(255, 69, 58,0.10)' };
+    const odeme = x => {
+      const parca = (x.payments || []).map(p => `${tl(p.amount)} alındı`);
+      if (x.due) parca.push(`${tl(x.due)} alınacak`);
+      return parca.join(', ') || '—';
+    };
+    const SINIR = { NEW: 200, UNCLEAR: 200, CHANGED: 200, EXISTING: 30, CANCELLED_IN_LEDGER: 30, BULK_COVERED: 30 };
+    takvim.GROUP_ORDER.forEach(k => {
+      const liste = g[k];
+      if (!liste.length) return;
+      const baslik = document.createElement('tr');
+      baslik.innerHTML = `<td colspan="${basliklar.length}" style="font-weight:500; padding-top:12px;">${escapeHtml(takvim.GROUP_LABEL[k])} (${liste.length})</td>`;
+      tbody.appendChild(baslik);
+      liste.slice().sort((a, b) => String(a.checkIn).localeCompare(String(b.checkIn))).slice(0, SINIR[k]).forEach(x => {
+        const tr = document.createElement('tr');
+        if (renk[k]) tr.style.background = renk[k];
+        const neden = k === 'NEW' ? (x.note || '') : (x.reason || '');
+        tr.innerHTML = [k === 'NEW' ? '✓' : k === 'UNCLEAR' ? '?' : '⊘', x.villa, x.guest || '—',
+          `${x.checkIn || '—'} → ${x.checkOut || '—'}`, x.gross === null || x.gross === undefined ? '—' : tl(x.gross),
+          odeme(x), neden].map(c => '<td>' + escapeHtml(String(c)) + '</td>').join('');
+        if (x.note) tr.title = x.note;
+        tbody.appendChild(tr);
+      });
+      if (liste.length > SINIR[k]) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td colspan="${basliklar.length}" style="text-align:center; color:var(--text-muted); font-size:11px;">… ${liste.length - SINIR[k]} kayıt daha</td>`;
+        tbody.appendChild(tr);
+      }
+    });
+  }
+  if (btn) {
+    btn.disabled = yazilacak <= 0;
+    btn.innerText = yazilacak > 0 ? `${yazilacak} yeni rezervasyonu içe aktar` : 'Eklenecek yeni rezervasyon yok';
+  }
+}
+
 function resetImportPreview() {
   pendingImportData = null;
   const box = document.getElementById('importPreviewBox');
@@ -8217,6 +8353,50 @@ async function computeImportContentFingerprint(mode, result, tenantId) {
   return E ? E.computeHash(metin) : null;
 }
 
+// Takvimden aktarimin tahsilatlari (kullanici karari 21.12.2026). Odemesi olan
+// rezervasyon silinemedigi (phase57) icin odeme ancak aktarima BAGLANABILIYORSA
+// yazilir (phase141); bag kurulamazsa aktarim geri alinamaz hale gelirdi.
+// Donus: kullaniciya soylenecek kisa not ('' = soylenecek bir sey yok).
+async function writeIcalImportPayments(tenantId, batchId, bagKuruldu, yazilacaklar, yeniKayitlar) {
+  const ical = getIcalImport();
+  if (!ical || !supabaseClient) return '';
+  const satirlar = ical.paymentRowsFor(yazilacaklar, yeniKayitlar, getTodayStr());
+  if (satirlar.length === 0) return '';
+  if (!bagKuruldu || !batchId) {
+    return `${satirlar.length} tahsilat yazılmadı: aktarım kaydı tutulamadı, tahsilatla birlikte geri alınamazdı. Tahsilatları rezervasyon panelinden girin.`;
+  }
+  const { error: semaHata } = await supabaseClient.from('finance_import_batch_rows').select('booking_payment_id').limit(0);
+  if (semaHata) {
+    return `${satirlar.length} tahsilat yazılmadı: veritabanı göçü (phase141) henüz uygulanmadı. Rezervasyonlar aktarıldı; tahsilatları rezervasyon panelinden girebilirsiniz.`;
+  }
+  const yazilan = [];
+  const hatali = [];
+  const payloadOf = s => ({ id: createImportRowId(), tenant_id: tenantId, booking_id: s.booking_id, paid_on: s.paid_on,
+    amount: s.amount, kind: s.kind, method: s.method, note: s.note });
+  // 100'lük parçalar; parça düşerse satır satır (kapanmış ay gibi tek satırın
+  // hatası diğerlerini durdurmasın).
+  for (let i = 0; i < satirlar.length; i += 100) {
+    const parca = satirlar.slice(i, i + 100).map(s => ({ s, p: payloadOf(s) }));
+    const { error } = await supabaseClient.from('booking_payments').insert(parca.map(x => x.p));
+    if (!error) { parca.forEach(x => yazilan.push({ id: x.p.id, rowNum: x.s.rowNum })); continue; }
+    for (const x of parca) {
+      const { error: tekHata } = await supabaseClient.from('booking_payments').insert(x.p);
+      if (tekHata) hatali.push({ rowNum: x.s.rowNum, mesaj: tekHata.message || String(tekHata) });
+      else yazilan.push({ id: x.p.id, rowNum: x.s.rowNum });
+    }
+  }
+  let bagHatasi = '';
+  for (let i = 0; i < yazilan.length; i += 500) {
+    const { error } = await supabaseClient.from('finance_import_batch_rows').insert(
+      yazilan.slice(i, i + 500).map(o => ({ tenant_id: tenantId, batch_id: batchId, booking_payment_id: o.id, source_row_num: o.rowNum })));
+    if (error) { bagHatasi = error.message || String(error); break; }
+  }
+  let not = yazilan.length ? `${yazilan.length} tahsilat yazıldı (tarih giriş günü).` : '';
+  if (hatali.length) not += ` ${hatali.length} tahsilat yazılamadı (satır ${hatali.slice(0, 3).map(h => h.rowNum).join(', ')}: ${hatali[0].mesaj}).`;
+  if (bagHatasi) not += ` Tahsilatlar aktarıma bağlanamadı (${bagHatasi}); bu rezervasyonlar tek tuşla geri alınamaz, önce tahsilatları silmek gerekir.`;
+  return not.trim();
+}
+
 async function applyImportedData() {
   if (!pendingImportData || !pendingImportData.result) {
     if (typeof showToast === 'function') showToast('Önce bir dosya seçin.', 'info');
@@ -8234,7 +8414,8 @@ async function applyImportedData() {
   const r = pendingImportData.result;
   const rezMi = pendingImportData.mode === 'BOOKINGS';
   const temizlikMi = pendingImportData.mode === 'CLEANING';
-  const yazilacaklar = (r.validatedRows || []).filter(v => !v.isPotentialDuplicate && !v.hasFileOverlap && !v.hasLedgerOverlap);
+  // icalSkip: takvimden aktarimda LexBnB'de zaten olan/degismis/belirsiz etkinlik.
+  const yazilacaklar = (r.validatedRows || []).filter(v => !v.isPotentialDuplicate && !v.hasFileOverlap && !v.hasLedgerOverlap && !v.icalSkip);
   if (yazilacaklar.length === 0) {
     if (typeof showToast === 'function') showToast('İçe aktarılacak geçerli kayıt yok.', 'info');
     return;
@@ -8392,6 +8573,11 @@ async function applyImportedData() {
     }
   }
 
+  // Takvimden aktarim: notta "alindi" yazan tutar tahsilat olur (phase141).
+  const tahsilatNotu = (rezMi && r.icalGroups && yeniKayitlar.length > 0)
+    ? await writeIcalImportPayments(tenantId, partiKimligi, bagKuruldu, yazilacaklar, yeniKayitlar)
+    : '';
+
   await loadTenantAppData(tenantId);
   if (btn) { btn.disabled = false; }
 
@@ -8442,14 +8628,14 @@ async function applyImportedData() {
     resetImportPreview();
     if (typeof showToast === 'function') {
       const ek = ayDegisti ? ` Dönem ${getPeriodDisplayName(gidilenAy)} olarak değiştirildi.` : '';
-      showToast(`${basarili.length} kayıt içe aktarıldı.${ek}${temizlikUyarisi ? ' ' + temizlikUyarisi.trim() : ''}`, 'success');
+      showToast(`${basarili.length} kayıt içe aktarıldı.${ek}${temizlikUyarisi ? ' ' + temizlikUyarisi.trim() : ''}${tahsilatNotu ? ' ' + tahsilatNotu : ''}`, 'success');
     }
   } else {
     // Kismi basari: NE YAZILDI, NE YAZILMADI acikca soylenir.
     const ozet = basarisiz.slice(0, 5).map(f => `satır ${f.rowNum}: ${f.mesaj}`).join('\n');
     const kalan = basarisiz.length > 5 ? `\n… ${basarisiz.length - 5} hata daha` : '';
     uiNotify(`${basarili.length} kayıt eklendi, ${basarisiz.length} kayıt eklenemedi.\n\n${ozet}${kalan}\n\n` +
-          `Eklenen kayıtlar sistemde kaldı. Hatalı satırları dosyanızda düzeltip yeniden yükleyebilirsiniz.`);
+          `Eklenen kayıtlar sistemde kaldı. Hatalı satırları dosyanızda düzeltip yeniden yükleyebilirsiniz.` + (tahsilatNotu ? '\n\n' + tahsilatNotu : ''));
     renderImportPreviewBox();
   }
 }
