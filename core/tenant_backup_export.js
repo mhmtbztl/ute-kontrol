@@ -27,7 +27,7 @@
   // yeni bir tenant_id tablosu eklenip buraya yazilmazsa test kirilir.
   const TENANT_TABLES = [
     'airbnb_listing_changes', 'airbnb_performance_records', 'ad_metric_periods', 'audit_logs',
-    'booking_invoice_status', 'booking_payment_commissions', 'booking_payments', 'bookings', 'channel_media_placements',
+    'booking_invoice_status', 'booking_payment_commissions', 'booking_payments', 'bookings', 'calendar_feeds', 'channel_media_placements',
     'channel_performance_snapshots', 'cleaning_task_executions', 'cleaning_tasks',
     'competitor_price_research', 'executive_alerts', 'expenses', 'finance_import_batch_rows',
     'finance_import_batches', 'guest_consent_events', 'guest_erasure_log',

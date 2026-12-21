@@ -518,7 +518,8 @@
       }
       groups[group].push({
         rowNum, villa: raw.Villa, guest: raw['Misafir Adı'], checkIn, checkOut, gross,
-        channel: raw.Kanal, note: raw.Not, reason, payments: meta.payments || [], due: meta.due
+        channel: raw.Kanal, note: raw.Not, reason, payments: meta.payments || [], due: meta.due,
+        matchId: c.match ? (c.match.id || null) : null
       });
     });
     result.icalGroups = groups;
