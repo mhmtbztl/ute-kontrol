@@ -1,0 +1,228 @@
+// =============================================================================
+// LEXBNB — REZERVASYON TAKIBI hesap motoru (core/booking_ops_tracking.js)
+// Cevrimdisi. Spec 22 kabul senaryolarinin veri tarafi: listeleme, iptal ve
+// toplu aktarim haric, bugun giris/cikis, ayni gun devir, giris oncesi
+// temizligin dogru eslenmesi (iki imza korunur), zamani gelmemis isin
+// bekleyen sayilmamasi, takip oncesi, tarih degisince yeniden hesap, siralama.
+// =============================================================================
+'use strict';
+const E = require('./booking_ops_tracking.js');
+
+let pass = 0, fail = 0;
+function check(cond, name, detail) {
+  if (cond) { pass++; console.log('  [PASS] ' + name); }
+  else { fail++; console.error('  [FAIL] ' + name + (detail !== undefined ? ' -> ' + JSON.stringify(detail) : '')); }
+}
+
+const PROPS = [
+  { key: 'zirve', id: 'p-zirve', name: 'Villa Zirve' },
+  { key: 'seyir', id: 'p-seyir', name: 'Villa Seyir' },
+  { key: 'dogus', id: 'p-dogus', name: 'Villa Doğuş' }
+];
+const NOW = { date: '2026-12-28', time: '10:00' };
+function bk(id, prop, checkIn, checkOut, extra) {
+  return Object.assign({ id, propertyId: 'p-' + prop, villa: prop, guest: 'Misafir ' + id, bookingCode: 'BK-' + id,
+    channel: 'BOOKING', checkIn, checkOut, pax: 4, status: 'CONFIRMED', createdAt: '2026-11-01T10:00:00Z' }, extra || {});
+}
+function task(id, prop, date, extra) {
+  return Object.assign({ id, propertyId: 'p-' + prop, villa: prop, date, status: 'PLANNED', workflowState: 'DIRECT' }, extra || {});
+}
+function build(bookings, cleaningTasks, more) {
+  return E.buildRows(Object.assign({ bookings, cleaningTasks: cleaningTasks || [], invoiceRows: [], properties: PROPS,
+    accessTimes: {}, now: NOW, trackingStart: null, channelName: c => (c === 'BOOKING' ? 'Booking.com' : c) }, more || {}));
+}
+const byId = (rows, id) => rows.find(r => r.id === id);
+
+console.log('\n== A. Listeleme ve kapsam ==');
+{
+  const rows = build([
+    bk('a', 'zirve', '2026-12-28', '2026-12-30'),
+    bk('x', 'zirve', '2027-01-05', '2027-01-07', { status: 'CANCELLED' }),
+    bk('t', 'seyir', '2026-01-01', '2026-02-01', { guest: 'TOPLU AKTARIM — Ocak 2026' })
+  ], [], { isBulkSummary: b => /^TOPLU AKTARIM/.test(b.guest) });
+  check(rows.length === 1 && rows[0].id === 'a', 'A1. İptal ve toplu aktarım özeti listede yok', rows.map(r => r.id));
+  const r = rows[0];
+  check(r.villaName === 'Villa Zirve' && r.guest === 'Misafir a' && r.code === 'BK-a', 'A2. Villa, misafir, rezervasyon no mevcut kayıttan');
+  check(r.nights === 2 && r.pax === 4 && r.channelName === 'Booking.com', 'A3. Gece, misafir sayısı, kanal adı', [r.nights, r.pax, r.channelName]);
+  check(r.createdAt === '2026-11-01T10:00:00Z', 'A4. Oluşturulma tarihi taşınıyor');
+  const noPax = build([bk('b', 'zirve', '2026-12-28', '2026-12-29', { pax: null })])[0];
+  check(noPax.pax === null, 'A5. Misafir sayısı yoksa null (uydurulmaz)');
+}
+
+console.log('\n== B. Giriş/çıkış saati ==');
+{
+  check(E.normalizeTime('14.00') === '14:00' && E.normalizeTime('9:5') === '09:05' && E.normalizeTime('15:00:00') === '15:00', 'B1. Saat biçimleri normalleşir');
+  check(E.normalizeTime('25:00') === null && E.normalizeTime('') === null && E.normalizeTime(null) === null, 'B2. Geçersiz saat null');
+  const def = build([bk('a', 'zirve', '2026-12-28', '2026-12-30')])[0];
+  check(def.checkInTime === '14:00' && def.checkOutTime === '12:00' && def.timeSource.checkIn === 'default', 'B3. Mülk saati yoksa 14:00/12:00 ve "varsayılan" kaynaklı');
+  const own = build([bk('a', 'zirve', '2026-12-28', '2026-12-30')], [], { accessTimes: { 'p-zirve': { checkIn: '16:00', checkOut: '11:00' } } })[0];
+  check(own.checkInTime === '16:00' && own.checkOutTime === '11:00' && own.timeSource.checkOut === 'property', 'B4. Mülkün kendi saati önce gelir');
+  const ist = E.nowParts(new Date('2026-12-31T21:30:00Z'), 'Europe/Istanbul');
+  check(ist.date === '2027-01-01' && ist.time === '00:30', 'B5. "Şimdi" İstanbul saatine göre (UTC 21:30 = yeni yıl 00:30)', ist);
+  const bad = E.nowParts(new Date('2026-12-31T21:30:00Z'), 'Gecersiz/Bolge');
+  check(bad.date === '2027-01-01', 'B6. Geçersiz saat dilimi tarayıcıya değil İstanbul\'a düşer', bad);
+}
+
+console.log('\n== C. Aşama ==');
+{
+  const rows = build([
+    bk('pre', 'zirve', '2026-12-28', '2026-12-30'),       // bugun 14:00 giris, simdi 10:00
+    bk('stay', 'seyir', '2026-12-26', '2026-12-29'),
+    bk('post', 'dogus', '2026-12-27', '2026-12-28'),      // bugun 12:00 cikis, simdi 10:00 -> hala konaklama
+    bk('old', 'dogus', '2026-12-20', '2026-12-22')
+  ]);
+  check(byId(rows, 'pre').stage === 'PRE', 'C1. Giriş saati gelmeden: Giriş öncesi');
+  check(byId(rows, 'stay').stage === 'STAY', 'C2. Konaklama sürüyor');
+  check(byId(rows, 'post').stage === 'STAY', 'C3. Çıkış günü, çıkış saatinden önce: hâlâ konaklama');
+  check(byId(rows, 'old').stage === 'UNTRACKED' && !byId(rows, 'old').tracked, 'C4. Takip başlangıcından önce çıkış: Takip öncesi');
+  const later = build([bk('post', 'dogus', '2026-12-27', '2026-12-28')], [], { now: { date: '2026-12-28', time: '12:30' } })[0];
+  check(later.stage === 'POST', 'C5. Çıkış saati geçti: Çıkış sonrası');
+  const tracked = build([bk('old', 'dogus', '2026-12-20', '2026-12-22')], [], { trackingStart: '2026-12-01' })[0];
+  check(tracked.tracked && tracked.stage === 'POST', 'C6. Takip başlangıcı geriye alınınca eski konaklama izlenir');
+}
+
+console.log('\n== D. Giriş öncesi temizlik eşlemesi ==');
+{
+  // Onceki misafir (p) 28'inde cikiyor; bagli gorevi 28'inde. Yeni misafir (n) 28'inde giriyor.
+  const bookings = [bk('p', 'zirve', '2026-12-25', '2026-12-28'), bk('n', 'zirve', '2026-12-28', '2026-12-30')];
+  const tasks = [
+    task('tp', 'zirve', '2026-12-28', { bookingId: 'p' }),
+    task('tn', 'zirve', '2026-12-30', { bookingId: 'n' })
+  ];
+  const rows = build(bookings, tasks);
+  const n = byId(rows, 'n');
+  check(n.cleaningTask && n.cleaningTask.id === 'tp', 'D1. Evi bu misafire hazırlayan temizlik = önceki çıkışın temizliği', n.cleaningTask && n.cleaningTask.id);
+  check(n.departureCleaningTask && n.departureCleaningTask.id === 'tn', 'D2. Rezervasyona bağlı görev çıkış temizliği olarak ayrı taşınır');
+  // Onceki misafir henuz cikmadi (12:00 cikis, simdi 10:00) -> zamani gelmedi
+  check(n.cleaning === 'NOT_YET' && !n.pending.includes('cleaning'), 'D3. Önceki misafir çıkmadan temizlik "bekliyor" sayılmaz', n.cleaning);
+  const noon = build(bookings, tasks, { now: { date: '2026-12-28', time: '12:30' } });
+  check(byId(noon, 'n').cleaning === 'PLANNED' && byId(noon, 'n').pending.includes('cleaning'), 'D4. Önceki misafir çıktıktan sonra planlı temizlik bekliyor', byId(noon, 'n').cleaning);
+  const awaiting = build(bookings, [task('tp', 'zirve', '2026-12-28', { bookingId: 'p', workflowState: 'AWAITING_INSPECTION' })], { now: { date: '2026-12-28', time: '12:30' } });
+  check(byId(awaiting, 'n').cleaning === 'AWAITING_APPROVAL', 'D5. Temizlikçi bitirdi, yönetici onayı bekliyor ayrı gösterilir (iki imza korunur)');
+  const signedEarly = build(bookings, [task('tp', 'zirve', '2026-12-28', { bookingId: 'p', workflowState: 'AWAITING_INSPECTION' })]);
+  check(byId(signedEarly, 'n').cleaning === 'AWAITING_APPROVAL' && byId(signedEarly, 'n').pending.includes('cleaning'), 'D5b. İmzalanmış temizlik zamanlamadan bağımsız onay bekler ("zamanı gelmedi" ile gizlenmez)', byId(signedEarly, 'n').cleaning);
+  const done = build(bookings, [task('tp', 'zirve', '2026-12-28', { bookingId: 'p', status: 'DONE' })]);
+  check(byId(done, 'n').cleaning === 'DONE' && !byId(done, 'n').pending.includes('cleaning'), 'D6. Yapıldı (DONE) = tamamlandı');
+  const skipped = build(bookings, [task('tp', 'zirve', '2026-12-28', { bookingId: 'p', status: 'SKIPPED' })], { now: { date: '2026-12-28', time: '12:30' } });
+  check(byId(skipped, 'n').cleaning === 'MISSING', 'D7. "Yapılmadı" görevi hazırlık sayılmaz; görev yok uyarısı', byId(skipped, 'n').cleaning);
+  const none = build([bk('n', 'zirve', '2026-12-29', '2026-12-31')], []);
+  check(none.length === 1 && none[0].cleaning === 'MISSING' && none[0].pending.includes('cleaning'), 'D8. Kayıt yok ≠ yapıldı: görev yok bekleyen sayılır', none[0].cleaning);
+  const far = build([bk('f', 'zirve', '2027-02-10', '2027-02-12')], []);
+  check(far[0].cleaning === 'NOT_YET' && far[0].pending.length === 0, `D9. ${E.CLEANING_LEAD_DAYS} günden uzak giriş: zamanı gelmedi, bekleyen değil`, far[0].cleaning);
+  const otherProp = build([bk('n', 'zirve', '2026-12-29', '2026-12-31')], [task('ts', 'seyir', '2026-12-28', { status: 'DONE' })]);
+  check(otherProp[0].cleaning === 'MISSING', 'D10. Başka villanın temizliği bu evin hazırlığı sayılmaz');
+  const older = build([bk('p', 'zirve', '2026-12-20', '2026-12-26'), bk('n', 'zirve', '2026-12-28', '2026-12-30')],
+    [task('t-eski', 'zirve', '2026-12-19', { status: 'DONE' })]);
+  check(byId(older, 'n').cleaning === 'MISSING', 'D11. Önceki konaklamadan ÖNCEKİ temizlik bu girişe sayılmaz', byId(older, 'n').cleaning);
+  // Ayni gun erken cikis: misafirin KENDI cikis temizligi giris gunune duser; giris hazirligi sayilmaz.
+  const early = build([bk('n', 'zirve', '2026-12-29', '2026-12-31', { status: 'CHECKED_OUT' })],
+    [task('own', 'zirve', '2026-12-29', { bookingId: 'n', status: 'DONE' })]);
+  check(early[0].cleaning !== 'DONE' && early[0].departureCleaning === 'DONE', 'D13. Misafirin kendi çıkış temizliği giriş hazırlığı sayılmaz', early[0].cleaning);
+  const staying = build([bk('s', 'seyir', '2026-12-26', '2026-12-29')], []);
+  check(!staying[0].pending.includes('cleaning'), 'D12. Giriş olduktan sonra giriş temizliği bekleyen sayılmaz');
+}
+
+console.log('\n== E. Fatura ==');
+{
+  const b = [bk('o', 'dogus', '2026-12-27', '2026-12-28'), bk('i', 'zirve', '2026-12-26', '2026-12-27'), bk('f', 'seyir', '2027-01-03', '2027-01-05')];
+  const inv = [{ booking_id: 'f', status: 'ISSUED', invoice_number: 'A-1' }, { booking_id: 'o', status: 'NOT_ISSUED' }];
+  const rows = build(b, [], { invoiceRows: inv, now: { date: '2026-12-28', time: '13:00' }, trackingStart: '2026-12-27' });
+  check(byId(rows, 'o').invoice === 'PENDING' && byId(rows, 'o').pending.includes('invoice'), 'E1. Çıkış sonrası kesilmemiş fatura bekliyor');
+  check(byId(rows, 'f').invoice === 'DONE', 'E2. Kesildi her aşamada tamam (giriş öncesi kesilmiş olabilir)');
+  const pre = build([bk('z', 'zirve', '2027-01-03', '2027-01-05')]);
+  check(pre[0].invoice === 'NOT_YET' && !pre[0].pending.includes('invoice'), 'E3. Çıkıştan önce fatura bekleyen sayılmaz');
+  check(byId(rows, 'i').invoice === 'PENDING', 'E4. Satırı olmayan (belirtilmedi) fatura da çıkıştan sonra bekliyor');
+  const untracked = build([bk('u', 'zirve', '2026-11-01', '2026-11-03')]);
+  check(untracked[0].invoice === 'UNTRACKED' && untracked[0].pending.length === 0, 'E5. Takip öncesi: ne bekliyor ne tamamlandı');
+}
+
+console.log('\n== F. PR 2 alanları: kayıt yok ≠ tamamlandı ==');
+{
+  const r = build([bk('a', 'zirve', '2026-12-28', '2026-12-30')])[0];
+  check(r.ready === 'UNKNOWN' && r.reviewRequest === 'UNKNOWN' && r.guestRating === null && r.requests === null, 'F1. Ev hazır / değerlendirme talebi bilinmiyor; uydurulmaz');
+  check(r.stage !== 'DONE', 'F2. Bilinmeyen alanla rezervasyon "Tamamlandı" görünmez');
+}
+
+console.log('\n== G. Hızlı filtreler ==');
+{
+  const rows = build([
+    bk('in', 'zirve', '2026-12-28', '2026-12-30'),
+    bk('out', 'dogus', '2026-12-26', '2026-12-28'),
+    bk('stay', 'seyir', '2026-12-26', '2026-12-30'),
+    bk('up', 'seyir', '2027-01-04', '2027-01-06'),
+    bk('past', 'dogus', '2026-12-20', '2026-12-23')
+  ]);
+  const ids = q => E.filterRows(rows, { quick: q }, NOW.date).map(r => r.id).sort().join(',');
+  check(ids('arrivals') === 'in', 'G1. Bugün giriş', ids('arrivals'));
+  check(ids('departures') === 'out', 'G2. Bugün çıkış', ids('departures'));
+  check(ids('staying') === 'stay', 'G3. Konaklayanlar (bugün giren/çıkan hariç)', ids('staying'));
+  check(ids('upcoming') === 'in'.replace('in', '') + 'up', 'G4. Yaklaşanlar = giriş tarihi gelecekte', ids('upcoming'));
+  check(ids('past') === 'past', 'G5. Geçmiş', ids('past'));
+  check(ids('all').split(',').length === 5, 'G6. Tümü (iptal hariç)');
+  const counts = E.quickCounts(rows, NOW.date);
+  check(counts.arrivals === 1 && counts.departures === 1 && counts.all === 5, 'G7. Filtre sayaçları aynı tanımdan', counts);
+  check(ids('pending') === 'in', 'G8. İşlem bekleyenler: yalnız zamanı gelmiş iş (bugün giriş, görev yok)', ids('pending'));
+}
+
+console.log('\n== H. Ayrıntılı filtre ve arama ==');
+{
+  const rows = build([
+    bk('a', 'dogus', '2026-12-28', '2026-12-30', { guest: 'Ayşe Şahin', bookingCode: 'HMX123' }),
+    bk('b', 'zirve', '2027-01-10', '2027-01-12', { channel: 'AIRBNB', guest: 'İsmail Kılıç' })
+  ]);
+  const f = (x) => E.filterRows(rows, x, NOW.date).map(r => r.id).join(',');
+  check(f({ search: 'ayse' }) === 'a' && f({ search: 'ŞAHİN' }) === 'a', 'H1. Türkçe harf duyarsız misafir araması');
+  check(f({ search: 'dogus' }) === 'a', 'H2. Villa adıyla arama (Doğuş ~ dogus)');
+  check(f({ search: 'hmx' }) === 'a', 'H3. Rezervasyon numarasıyla arama');
+  check(f({ search: 'ismail' }) === 'b' && f({ search: 'kilic' }) === 'b', 'H4. Büyük İ ve ı doğru eşleşir');
+  check(f({ propertyId: 'p-zirve' }) === 'b', 'H5. Villa filtresi');
+  check(f({ channel: 'airbnb' }) === 'b', 'H6. Kanal filtresi (büyük/küçük harf duyarsız)');
+  check(f({ from: '2027-01-11', to: '2027-01-20' }) === 'b', 'H7. Tarih aralığı konaklamayla kesişime bakar');
+  check(f({ cleaning: 'pending' }) === 'a', 'H8. Temizlik bekliyor filtresi');
+}
+
+console.log('\n== I. Aynı gün devir ve tarih değişikliği ==');
+{
+  const bookings = [bk('p', 'zirve', '2026-12-25', '2026-12-28'), bk('n', 'zirve', '2026-12-28', '2026-12-30'), bk('s', 'seyir', '2026-12-28', '2026-12-31')];
+  const rows = build(bookings);
+  check(byId(rows, 'p').turnoverToday && byId(rows, 'n').turnoverToday, 'I1. Aynı villada bugün çıkış + giriş iki satırda da işaretli');
+  check(!byId(rows, 's').turnoverToday, 'I2. Devir olmayan villa işaretlenmez');
+  // Tarih degisikligi: yeni misafir 29'una kayarsa devir kalkar, gruplar yeniden hesaplanir.
+  const moved = build([bookings[0], Object.assign({}, bookings[1], { checkIn: '2026-12-29', checkOut: '2026-12-31' }), bookings[2]]);
+  check(!byId(moved, 'p').turnoverToday && !byId(moved, 'n').turnoverToday && !byId(moved, 'n').arrivalToday, 'I3. Tarih değişince devir ve bugün giriş yeniden hesaplanır');
+}
+
+console.log('\n== J. Akıllı sıralama (spec 15) ==');
+{
+  const rows = build([
+    bk('done', 'dogus', '2026-12-10', '2026-12-12'),
+    bk('up', 'seyir', '2027-01-04', '2027-01-06'),
+    bk('stay', 'seyir', '2026-12-26', '2026-12-28'.replace('28', '30')),
+    bk('out', 'dogus', '2026-12-26', '2026-12-28'),
+    bk('pIn', 'zirve', '2026-12-25', '2026-12-28'),
+    bk('nIn', 'zirve', '2026-12-28', '2026-12-30')
+  ]);
+  const order = E.sortRows(rows, 'priority', NOW.date).map(r => r.id);
+  // Ev hazir kaydi henuz yok -> bugun giris "hazir degil" (grup 1).
+  check(order[0] === 'nIn', 'J1. Önce: bugün giriş ve ev hazır değil', order);
+  check(order[1] === 'pIn', 'J2. Sonra: aynı gün çıkış + giriş olan villa', order);
+  check(order.indexOf('out') < order.indexOf('stay') && order.indexOf('stay') < order.indexOf('up') && order.indexOf('up') < order.indexOf('done'),
+    'J3. Bugün çıkış → konaklayan → yaklaşan → geçmiş', order);
+  const v = E.sortRows(rows, 'villa', NOW.date).map(r => r.villaName);
+  check(JSON.stringify(v) === JSON.stringify(v.slice().sort((a, b) => a.localeCompare(b, 'tr'))), 'J4. Villa adına göre sıralama (Türkçe)');
+  const ci = E.sortRows(rows, 'checkIn', NOW.date).map(r => r.checkIn);
+  check(ci.every((x, i) => i === 0 || ci[i - 1] <= x), 'J5. Giriş tarihine göre sıralama');
+  check(E.priorityGroup(rows.find(r => r.id === 'done'), NOW.date) === 8, 'J6. Takip öncesi geçmiş en sonda');
+}
+
+console.log('\n== K. Salt okunur: girdi değişmez ==');
+{
+  const bookings = [bk('a', 'zirve', '2026-12-28', '2026-12-30')];
+  const tasks = [task('t', 'zirve', '2026-12-27', { status: 'DONE' })];
+  const before = JSON.stringify([bookings, tasks]);
+  E.sortRows(E.filterRows(build(bookings, tasks), { quick: 'all', search: 'a' }, NOW.date), 'priority', NOW.date);
+  check(JSON.stringify([bookings, tasks]) === before, 'K1. Rezervasyon ve temizlik kayıtları değiştirilmez');
+}
+
+console.log(`\nbooking_ops_tracking_tests: ${pass} geçti, ${fail} kaldı`);
+if (fail) process.exit(1);

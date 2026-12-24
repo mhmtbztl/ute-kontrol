@@ -51,6 +51,7 @@ html:not(.lx-styles-ready) body { visibility: hidden; }
   --lx-keep-bg: #EAF3DE; --lx-keep-fg: #27500A;
   --lx-up-bg: #E6F1FB;   --lx-up-fg: #0C447C;
   --lx-down-bg: #FCEBEB; --lx-down-fg: #791F1F;
+  --lx-wait-bg: #FAEEDA; --lx-wait-fg: #633806;
   /* Fox Tasarimi (docs/FOX_TASARIMI.md): anlam renkleri, kenar + acik zemin */
   --fox-revenue: #1F6FEB; --fox-revenue-bg: #EEF4FE;
   --fox-income: #1A7F37;  --fox-income-bg: #EEF8F0;
@@ -115,6 +116,7 @@ html:not(.lx-styles-ready) body { visibility: hidden; }
   --lx-keep-bg: #27500A; --lx-keep-fg: #C0DD97;
   --lx-up-bg: #0C447C;   --lx-up-fg: #B5D4F4;
   --lx-down-bg: #791F1F; --lx-down-fg: #F7C1C1;
+  --lx-wait-bg: #633806; --lx-wait-fg: #FAC775;
   --fox-revenue: #58A6FF; --fox-revenue-bg: #14263F;
   --fox-income: #3FB950;  --fox-income-bg: #13301C;
   --fox-expense: #F85149; --fox-expense-bg: #3A1618;
@@ -5661,3 +5663,65 @@ button.pricing-day.is-booked:hover { background: var(--fox-info-bg); border-colo
 .calendar-review-title { font-size: 15px; font-weight: 500; margin: 18px 0 6px; }
 .calendar-review-banner { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 12px; border: 1px solid var(--fox-capex); border-radius: 8px; font-size: 13px; }
 .calendar-review-banner[hidden] { display: none; }
+
+/* =====================================================================
+   REZERVASYON TAKIBI (core/booking_ops_ui.js, 25.12.2026)
+   Masaustu kompakt tablo, telefonda kart. Durum = simge + kisa etiket
+   (renk tek basina anlam tasimaz).
+   ===================================================================== */
+.rt-root { display: flex; flex-direction: column; gap: 10px; }
+.rt-quick { margin: 0; }
+.rt-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.rt-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.rt-field__label { font-size: 12px; color: var(--lx-text-2); }
+.rt-field--search { flex: 1 1 240px; }
+.rt-input { width: 100%; }
+.rt-view { display: inline-flex; gap: 4px; margin-left: auto; }
+.rt-view .lex-tab[aria-pressed="true"], .rt-quick .lex-tab[aria-pressed="true"] { background: var(--lx-text); color: var(--lx-bg); border-color: var(--lx-text); }
+.rt-more { font-size: 14px; }
+.rt-more__toggle { cursor: pointer; color: var(--lx-text-2); padding: 4px 0; }
+.rt-controls--more { margin-top: 8px; }
+.rt-notice { margin: 0; font-size: 13px; color: var(--lx-wait-fg); }
+.rt-count { margin: 0; font-size: 13px; color: var(--lx-text-2); }
+.rt-empty { margin: 8px 0; font-size: 14px; color: var(--lx-text-2); }
+
+.rt-table-wrap { overflow-x: auto; }
+.rt-table { min-width: 960px; }
+.rt-table th, .rt-table th:nth-child(1), .rt-table th:nth-child(2), .rt-table th:nth-child(3) { width: auto; }
+.rt-table td { padding: 10px 8px 10px 0; }
+.rt-table .lex-link { font-size: 15px; }
+
+.rt-st { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; line-height: 1.3; padding: 2px 8px; border-radius: 6px; white-space: nowrap; }
+.rt-st__icon { font-size: 12px; font-weight: 500; }
+.rt-st--done { background: var(--lx-keep-bg); color: var(--lx-keep-fg); }
+.rt-st--pending { background: var(--lx-wait-bg); color: var(--lx-wait-fg); }
+.rt-st--late { background: var(--lx-down-bg); color: var(--lx-down-fg); }
+.rt-st--muted { background: transparent; color: var(--lx-text-2); padding-left: 0; }
+
+.rt-stage { display: inline-block; margin-top: 3px; font-size: 12px; color: var(--lx-text-2); }
+.rt-stage--stay { color: var(--lx-up-fg); }
+
+.rt-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+.rt-card { border: 1px solid var(--lx-line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.rt-card__top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.rt-card__villa { font-size: 13px; font-weight: 500; color: var(--lx-text-2); }
+.rt-card__top .rt-stage { margin-top: 0; }
+.rt-card__guest.lex-link { font-size: 16px; }
+.rt-card__stay { margin: 0; font-size: 13px; color: var(--lx-text-2); }
+.rt-card__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin: 6px 0 0; }
+.rt-card__item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rt-card__item dt { font-size: 12px; color: var(--lx-text-2); }
+.rt-card__item dd { margin: 0; }
+
+@media (max-width: 640px) {
+  .rt-field--search { flex-basis: 100%; }
+  /* Ilk bakista kart gorunsun: secim kutularinin kendi metni yeterli, etiket yalniz ekran okuyucuda. */
+  .rt-controls:not(.rt-controls--more) .rt-field__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .rt-controls > .rt-field:not(.rt-field--search) { flex: 1 1 calc(50% - 4px); }
+  .rt-view { margin-left: 0; }
+  .rt-view .lex-tab, .rt-quick .lex-tab { min-height: 40px; }
+  .rt-quick { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .rt-quick .lex-tab { flex: 0 0 auto; }
+  .rt-cards { grid-template-columns: 1fr; }
+  .rt-card { padding: 10px 12px; }
+}

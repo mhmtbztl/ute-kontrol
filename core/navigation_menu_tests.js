@@ -35,8 +35,9 @@ try {
     .map(m => ({ tab: m[1], etiket: m[2].replace(/\s*\($/, '').trim() }));
 
   // 10. kalem Analiz: kullanici karari 05.11.2026 (ayri sekme, Pazarlama'nin yaninda).
-  check(kalemler.length === 10, 'A1. Menüde 10 kalem var', `${kalemler.length}: ${kalemler.map(k => k.tab).join(', ')}`);
-  const beklenen = ['executive', 'reservations', 'properties', 'operations', 'leads', 'pricing', 'finance', 'analytics', 'marketing', 'settings'];
+  // 11. kalem Rezervasyon Takibi: kullanici onayi 25.12.2026 (Rezervasyonlar'in yaninda).
+  check(kalemler.length === 11, 'A1. Menüde 11 kalem var', `${kalemler.length}: ${kalemler.map(k => k.tab).join(', ')}`);
+  const beklenen = ['executive', 'reservations', 'tracking', 'properties', 'operations', 'leads', 'pricing', 'finance', 'analytics', 'marketing', 'settings'];
   check(JSON.stringify(kalemler.map(k => k.tab)) === JSON.stringify(beklenen),
     'A2. Menü sırası kullanıcı kararıyla aynı', kalemler.map(k => k.tab).join(', '));
   const etiket = t => (kalemler.find(k => k.tab === t) || {}).etiket || '';

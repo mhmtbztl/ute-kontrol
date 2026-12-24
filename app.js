@@ -4656,6 +4656,10 @@ function switchTab(tabId) {
     if (typeof showToast === 'function') showToast('Analiz satış verisini okuyabilen rollere açıktır.', 'error');
     return false;
   }
+  if (tabId === 'tracking' && !canReadSalesRole(activeTenant?.role)) {
+    if (typeof showToast === 'function') showToast('Rezervasyon Takibi rezervasyonları okuyabilen rollere açıktır.', 'error');
+    return false;
+  }
   if (tabId === 'opportunities' && !canReadSalesRole(activeTenant?.role)) {
     if (typeof showToast === 'function') showToast('Fırsatlar satış verisini okuyabilen rollere açıktır.', 'error');
     return false;
@@ -4708,6 +4712,7 @@ function switchTab(tabId) {
   }
   if (tabId === 'marketing') openMarketingWorkspace();
   if (tabId === 'analytics') renderAnalyticsTab();
+  if (tabId === 'tracking') renderBookingOpsTab();
   renderLexScreenChrome(tabId);
 }
 
@@ -5444,7 +5449,8 @@ const ACTIVE_RENDER_PLANS = {
   'tab-expenses': ['renderExpensesTable'],
   'tab-leads': ['renderLeadQuickCapture', 'renderLeadSalesWorkspace', 'renderManageLeadsTable'],
   'tab-settings': ['renderSettingsWorkspace', 'renderTeamManagement', 'renderTeamTaskRouting'],
-  'tab-analytics': ['renderAnalyticsTab']
+  'tab-analytics': ['renderAnalyticsTab'],
+  'tab-tracking': ['renderBookingOpsTab']
 };
 
 function getActiveRenderPlan(activeTabId) {
@@ -5512,7 +5518,8 @@ function renderAll() {
     renderTapeChart,
     renderSettingsWorkspace,
     renderTeamManagement,
-    renderTeamTaskRouting
+    renderTeamTaskRouting,
+    renderBookingOpsTab
   };
   const fallbackPlan = Object.keys(renderers);
   const plan = activePlan.length ? activePlan : (activeTabId ? [] : fallbackPlan);
@@ -16948,6 +16955,33 @@ function openMarketingWorkspace() {
   return loadMarketingUi().catch(() => null);
 }
 
+// REZERVASYON TAKIBI (PR 1, 25.12.2026, salt okunur): hesap, veri ve cizim
+// core/booking_ops_*.js'de, sekme acilinca yuklenir (acilis butcesi, L-163).
+const BOOKING_OPS_ENGINE_URL = 'core/booking_ops_tracking.js?v=f2da756c';
+const BOOKING_OPS_UI_URL = 'core/booking_ops_ui.js?v=d256a34b';
+let bookingOpsLoading = null;
+let bookingOpsUi = null;
+function renderBookingOpsTab() {
+  const el = typeof document !== 'undefined' && document.getElementById('bookingOpsRoot');
+  if (!el) return;
+  if (typeof BookingOpsUI === 'undefined') {
+    if (!el.firstChild) el.textContent = 'Rezervasyon Takibi yükleniyor…';
+    bookingOpsLoading = bookingOpsLoading || loadAnalyticsScript(BOOKING_OPS_ENGINE_URL).then(() => loadAnalyticsScript(BOOKING_OPS_UI_URL))
+      .then(() => { if (document.getElementById('tab-tracking')?.classList?.contains('active')) renderBookingOpsTab(); },
+        () => { bookingOpsLoading = null; el.textContent = 'Rezervasyon Takibi yüklenemedi. Bağlantınızı kontrol edip sekmeyi yeniden açın.'; });
+    return;
+  }
+  if (!bookingOpsUi || bookingOpsUi.el !== el) {
+    bookingOpsUi = BookingOpsUI.mountApp(el, {
+      appData: () => appData, tenantId: () => activeTenant?.id, userId: () => activeSaaSUser?.id,
+      db: () => (isCloudTenant(activeTenant?.id) ? supabaseClient : null), ops: getOperationsApi,
+      isBulkSummary: isBulkSummaryBooking, channelName: getChannelDisplayName, open: openBookingDetailsPanel,
+      isActive: () => !!document.getElementById('tab-tracking')?.classList?.contains('active')
+    });
+  }
+  bookingOpsUi.render();
+}
+
 const ANALYTICS_ENGINE_URL = 'core/booking_analytics.js?v=495fa332';
 const ANALYTICS_UI_URL = 'core/analytics_ui.js?v=b73116b4';
 let analyticsModulesLoading = null;
@@ -18965,6 +18999,8 @@ function applyRoleNavigationVisibility() {
   if (!canReadLedgerRole(role)) hiddenTabs.add('finance');
   // Analiz: satis verisini okuyabilen herkes (sales dahil); staff gormez.
   if (!canReadSalesRole(role)) hiddenTabs.add('analytics');
+  // Rezervasyon Takibi: rezervasyonu okuyabilen herkes (RLS can_read_sales); staff saha ekraninda kalir.
+  if (!canReadSalesRole(role)) hiddenTabs.add('tracking');
   document.querySelectorAll('.nav-tabs .tab-btn').forEach(button => {
     const match = String(button.getAttribute('data-onclick') || '').match(/^switchTab\('([^']+)'\)$/);
     button.hidden = !!(match && hiddenTabs.has(match[1]));

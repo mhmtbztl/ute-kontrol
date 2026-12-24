@@ -373,6 +373,8 @@ const allTestFiles = [
   'booking_analytics_tests.js',
   'analytics_ui_tests.js',
   'analytics_integration_tests.js',
+  'booking_ops_tracking_tests.js',
+  'booking_ops_ui_tests.js',
   'self_hosted_fonts_tests.js',
   'service_worker_tests.js',
   'ux_audit_fixes_tests.js',
