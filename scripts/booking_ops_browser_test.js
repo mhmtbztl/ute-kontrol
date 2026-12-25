@@ -1,7 +1,10 @@
-/** Rezervasyon Takibi (PR 1, 25.12.2026) — gercek Chrome, yerel fixture. Masaustu 1280, telefon 360 / 390 / 430:
+/** Rezervasyon Takibi (PR 1-2, 25.12.2026) — gercek Chrome, yerel fixture. Masaustu 1280, telefon 360 / 390 / 430:
  *  menu kalemi, iptal haric liste, oncelik sirasi (bugun giris + ayni gun devir en ustte), yonetici onayi
- *  bekleyen temizlik, mulk saati / varsayilan saat, hizli filtre + yenilemede hatirlanmasi, arama,
- *  telefonda kart ve yatay tasma yok, staff rolunde sekme gizli, ve HIC yazma istegi gitmemesi. */
+ *  bekleyen temizlik, mulk saati / varsayilan saat / dogrulanmamis saat, hizli filtre + yenilemede hatirlanmasi,
+ *  arama, telefonda kart ve yatay tasma yok, staff rolunde sekme gizli.
+ *  PR 2: tek dokunus (dogru RPC, beklenen surum), geri al, eszamanli cakisma bildirimi + yeniden uygula,
+ *  acilir operasyon detayi (istekler, degerlendirme, notlar, gecmis), finans paneli ayri dugmede,
+ *  izleyicide dugme yok, satis rolunde ev hazir/temizlik dugmesi yok; tablolara DOGRUDAN yazma yok. */
 'use strict';
 const fs = require('fs'); const path = require('path');
 const { chromium } = require('playwright-core');
@@ -47,10 +50,46 @@ function kur() {
   renderAll();
 }
 
+// Phase145 sahte sunucusu: okuma tablolari + RPC'ler. Dogrudan tablo yazmasi kaydedilir (olmamali).
+const durum = { cakisma: false, surum: 0 };
+const bugunTR = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(new Date());
+const gunTR = n => new Date(Date.parse(bugunTR() + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+function sahteSunucu(route, yazmalar, rpcler) {
+  const req = route.request();
+  const url = req.url();
+  const json = (body, status) => route.fulfill({ status: status || 200, contentType: 'application/json', body: JSON.stringify(body) });
+  const rpc = url.match(/\/rest\/v1\/rpc\/([a-z_]+)/);
+  if (rpc) {
+    const ad = rpc[1];
+    let args = {}; try { args = JSON.parse(req.postData() || '{}'); } catch (_) { /* bos */ }
+    if (ad === 'get_booking_ops_settings') return json({ tracking_start: gunTR(-1), default_check_in: null, default_check_out: null, version: 0, source: 'default' });
+    rpcler.push({ ad, args });
+    if (ad === 'set_booking_ops_status') {
+      if (durum.cakisma) return json({ success: false, error: 'VERSION_CONFLICT', current: { booking_id: args.p_booking_id, ready_state: 'NOT_READY', version: 7 } });
+      const row = { booking_id: args.p_booking_id, version: (args.p_expected_version || 0) + 1 };
+      row[{ ready: 'ready_state', review: 'review_state', rating: 'guest_rating' }[args.p_field]] = args.p_value;
+      return json({ success: true, row });
+    }
+    return json({ success: true, row: {} });
+  }
+  if (req.method() !== 'GET' && req.method() !== 'HEAD') { yazmalar.push(req.method() + ' ' + url); return json([]); }
+  if (/property_guest_settings/.test(url)) return json([{ property_id: 'prop-2', check_in_time: '16:00', check_out_time: '11:00', times_confirmed_at: '2026-12-01T10:00:00Z' },
+    { property_id: 'prop-0', check_in_time: '15:00', check_out_time: '11:00', times_confirmed_at: null }]);
+  if (/booking_special_requests/.test(url)) return json([
+    { id: 'rq-1', booking_id: 'bk-2', description: 'Bebek yatağı', state: 'DONE', created_at: gunTR(-5) + 'T09:00:00Z', version: 2 },
+    { id: 'rq-2', booking_id: 'bk-2', description: 'Havuz ısıtma', state: 'OPEN', created_at: gunTR(-5) + 'T09:00:00Z', due_at: null, version: 1 }]);
+  if (/booking_ops_notes/.test(url)) return json([{ id: 'nt-1', booking_id: 'bk-2', body: 'Jeneratör yakıtı kontrol edilecek', state: 'OPEN', created_at: gunTR(-1) + 'T09:00:00Z', version: 1 }]);
+  if (/booking_ops_events/.test(url)) return json([
+    { id: 'e2', kind: 'READY', action: 'SET', new_value: 'READY', actor: null, created_at: new Date().toISOString() },
+    { id: 'e1', kind: 'CLEANING', action: 'STATUS', new_value: 'DONE', cleaning_task_id: 'ct-9', actor: null, created_at: gunTR(-1) + 'T10:00:00Z' }]);
+  return json([]);
+}
+
 (async () => {
   const server = createServer(); await new Promise(r => server.listen(0, HOST, r));
   const browser = await chromium.launch({ executablePath, headless: true });
   const yazmalar = [];
+  const rpcler = [];
   try {
     for (const vp of [{ width: 1280, height: 900, ad: 'masaustu' }, { width: 360, height: 780, ad: 'telefon-360' },
       { width: 390, height: 844, ad: 'telefon' }, { width: 430, height: 932, ad: 'telefon-430' }]) {
@@ -60,13 +99,8 @@ function kur() {
       const errs = [];
       page.on('pageerror', e => errs.push(e.message));
       page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
-      await page.route('**/rest/v1/**', route => {
-        const req = route.request();
-        if (req.method() !== 'GET' && req.method() !== 'HEAD') yazmalar.push(req.method() + ' ' + req.url());
-        const body = /property_guest_settings/.test(req.url())
-          ? JSON.stringify([{ property_id: 'prop-2', check_in_time: '16:00', check_out_time: '11:00' }]) : '[]';
-        return route.fulfill({ status: 200, contentType: 'application/json', body });
-      });
+      await page.route('**/rest/v1/**', route => sahteSunucu(route, yazmalar, rpcler));
+      rpcler.length = 0; durum.cakisma = false;
       const ac = async () => {
         await page.goto(`http://${HOST}:${server.address().port}/?ci-browser=1&role=owner`, { waitUntil: 'load' });
         await page.waitForSelector('body[data-browser-quality-ready="true"]');
@@ -89,6 +123,7 @@ function kur() {
           kart: host.querySelectorAll('.rt-card').length,
           tablo: host.querySelectorAll('table.rt-table').length,
           tasma: document.documentElement.scrollWidth - window.innerWidth,
+          minHedef: Math.min(...Array.from(host.querySelectorAll('.rt-card .rt-act')).map(b => Math.round(b.getBoundingClientRect().height))),
           ilkKart: (() => { const c = host.querySelector('.rt-card'); return c ? Math.round(c.getBoundingClientRect().height) : null; })(),
           // Kesilen metin: kartta tasan baslik/misafir/satir
           kesik: Array.from(host.querySelectorAll('.rt-card__villa, .rt-card__guest, .rt-card__stay, .rt-stage, .rt-st, .rt-quick .lex-tab, .rt-filter-btn'))
@@ -119,7 +154,10 @@ function kur() {
       check(/Takip öncesi/.test(d.metin), 'Geçmiş konaklama "Takip öncesi" (ne bekliyor ne tamamlandı)', '');
       if (vp.width < 640) {
         check(d.kart === 6 && d.tablo === 0, 'Telefonda varsayılan kart görünümü', d);
-        check(d.ilkKart && d.ilkKart <= 150, 'Kart kompakt (≤150 px)', d.ilkKart);
+        // PR 2: dort durum dokunma hedefi (>=40 px, plan) + istek/not ozeti; PR 1'de salt okunur kart 150 px'ti.
+        const sinir = vp.width <= 360 ? 240 : 220;
+        check(d.minHedef >= 40, 'Telefonda tek dokunuş düğmeleri en az 40 px', d.minHedef);
+        check(d.ilkKart && d.ilkKart <= sinir, `Kart kompakt (≤${sinir} px; dört dokunma hedefiyle)`, d.ilkKart);
         check(d.kesik.length === 0, 'Kartta ve filtre alanında kesilen metin yok', d.kesik);
         check(d.binen.length === 0, 'Üst üste binen öğe yok', d.binen);
         check(d.gizliSecim === true, 'Telefonda villa/kanal/sıralama ilk ekranda değil (Filtre panelinde)', d.gizliSecim);
@@ -186,12 +224,66 @@ function kur() {
       check(ara.length === 1 && /Doğuş/.test(ara[0]), 'Villa adıyla Türkçe harf duyarsız arama', ara);
       await page.fill('[data-rt-field="search"]', '');
 
-      // Ayrinti mevcut rezervasyon panelinde acilir (ayri sayfa yok)
-      await page.click('#bookingOpsRoot [data-rt-open]');
+      // ---- PR 2: tek dokunus, geri al, cakisma ----
+      const ahmet = '#bookingOpsRoot [data-rt-row="bk-2"]';
+      const hazirBtn = `${ahmet} [data-rt-act="ready"]`;
+      check(/Bekliyor/.test(await page.textContent(hazirBtn)), 'Bugün giriş, ev hazır kaydı yok: "Bekliyor" düğmesi', await page.textContent(hazirBtn));
+      await page.click(hazirBtn);
+      await page.waitForFunction(s => /Hazır/.test(document.querySelector(s).textContent) && !/değil/.test(document.querySelector(s).textContent), hazirBtn);
+      const r1 = rpcler.find(x => x.ad === 'set_booking_ops_status');
+      check(r1 && r1.args.p_field === 'ready' && r1.args.p_value === 'READY' && r1.args.p_expected_version === 0 && r1.args.p_booking_id === 'bk-2',
+        'Ev hazır tek dokunuş: doğru RPC, beklenen sürüm 0', r1);
+      check(/ev hazır olarak işaretlendi/.test(await page.textContent('#bookingOpsRoot .rt-flash')) && !!(await page.$('#bookingOpsRoot [data-rt-undo]')), 'Bildirim ve "Geri al" görünür', '');
+      if (SHOT_DIR && (vp.ad === 'telefon' || vp.ad === 'masaustu')) await page.screenshot({ path: path.join(SHOT_DIR, `rezervasyon-takibi-${vp.ad}-tek-dokunus.png`) });
+      await page.click('#bookingOpsRoot [data-rt-undo]');
+      await page.waitForFunction(s => /Bekliyor/.test(document.querySelector(s).textContent), hazirBtn);
+      const r2 = rpcler.filter(x => x.ad === 'set_booking_ops_status')[1];
+      check(r2 && r2.args.p_value === null && r2.args.p_expected_version === 1, 'Geri al önceki hâli güncel sürümle yazar', r2);
+      // Eszamanli: baskasi once "hazir degil" yazmis
+      durum.cakisma = true;
+      await page.click(hazirBtn);
+      await page.waitForSelector('#bookingOpsRoot .rt-flash--conflict');
+      const cak = await page.evaluate(s => ({ btn: document.querySelector(s).textContent, retry: !!document.querySelector('#bookingOpsRoot [data-rt-retry]') }), hazirBtn);
+      check(/Hazır değil/.test(cak.btn) && cak.retry, 'Çakışma: yazılmaz, güncel kayıt ("Hazır değil") gösterilir, "Yeniden uygula" sunulur', cak);
+      if (SHOT_DIR && (vp.ad === 'telefon' || vp.ad === 'masaustu')) await page.screenshot({ path: path.join(SHOT_DIR, `rezervasyon-takibi-${vp.ad}-cakisma.png`) });
+      durum.cakisma = false;
+      await page.click('#bookingOpsRoot [data-rt-retry]');
+      await page.waitForFunction(s => /Hazır/.test(document.querySelector(s).textContent) && !/değil/.test(document.querySelector(s).textContent), hazirBtn);
+      const r4 = rpcler.filter(x => x.ad === 'set_booking_ops_status').pop();
+      check(r4.args.p_value === 'READY' && r4.args.p_expected_version === 7, 'Yeniden uygula niyeti güncel sürüm (7) üzerine yazar', r4.args);
+
+      // ---- Acilir detay ----
+      await page.click(`${ahmet} [data-rt-expand]`);
+      await page.waitForSelector('#bookingOpsRoot [data-rt-detail="bk-2"]');
+      const det = await page.evaluate(() => {
+        const el = document.querySelector('#bookingOpsRoot [data-rt-detail="bk-2"]');
+        const r = el.getBoundingClientRect();
+        return { metin: el.innerText, genis: r.right <= window.innerWidth + 1, panelDugme: !!el.querySelector('[data-rt-open]'),
+          seg: Array.from(el.querySelectorAll('[data-rt-act="rating"]')).map(b => b.textContent), tasma: document.documentElement.scrollWidth - window.innerWidth,
+          // Bos alan yok: oge yuksekligi metninin yuksekligini asmaz (flex-basis 260px sutunda yukseklik oluyordu)
+          bosluk: Array.from(el.querySelectorAll('p, h4, .rt-list__text')).map(p => { const rg = document.createRange(); rg.selectNodeContents(p); return Math.round(p.getBoundingClientRect().height - rg.getBoundingClientRect().height); }).filter(x => x > 20) };
+      });
+      check(/1\/2 tamamlandı/.test(det.metin) && /Bebek yatağı/.test(det.metin) && /Havuz ısıtma/.test(det.metin) && det.seg.join() === 'İyi,Orta,Kötü' && det.panelDugme && det.genis && det.tasma <= 0,
+        'Detay: istekler (1/2), değerlendirme İyi/Orta/Kötü, notlar, ayrı panel düğmesi; taşma yok', det);
+      check(det.bosluk.length === 0, 'Detay bölümlerinde boş alan yok', det.bosluk);
+      await page.click('#bookingOpsRoot [data-rt-detail="bk-2"] [data-rt-act="rating"][data-rt-value="GOOD"]');
+      await page.waitForFunction(() => document.querySelector('#bookingOpsRoot [data-rt-act="rating"][data-rt-value="GOOD"]')?.getAttribute('aria-pressed') === 'true');
+      const rr = rpcler.filter(x => x.ad === 'set_booking_ops_status').pop();
+      check(rr.args.p_field === 'rating' && rr.args.p_value === 'GOOD', 'Misafir değerlendirmesi tek dokunuşla "İyi"', rr.args);
+      await page.click('#bookingOpsRoot [data-rt-detail="bk-2"] [data-rt-act="history"]');
+      await page.waitForSelector('#bookingOpsRoot .rt-history li');
+      const gec = await page.evaluate(() => Array.from(document.querySelectorAll('#bookingOpsRoot .rt-history li')).map(x => x.innerText.replace(/\s+/g, ' ')));
+      check(gec.some(x => /temizlikçi imzası yok/.test(x)) && gec.some(x => /Ev hazır olarak işaretlendi/.test(x)), 'İşlem geçmişi açılınca yüklenir; imzasız temizlik açıkça yazılır', gec);
+      if (SHOT_DIR && (vp.ad === 'telefon' || vp.ad === 'masaustu')) await page.screenshot({ path: path.join(SHOT_DIR, `rezervasyon-takibi-${vp.ad}-detay.png`), fullPage: vp.width >= 640 });
+
+      // Finans paneli detaydaki ayri dugmeyle acilir
+      await page.click('#bookingOpsRoot [data-rt-detail="bk-2"] [data-rt-open]');
       await page.waitForTimeout(200);
       const panel = await page.evaluate(() => (typeof SidePanel !== 'undefined' && typeof SidePanel.isOpen === 'function') ? SidePanel.isOpen() : !!document.querySelector('.side-panel.open, .side-panel[aria-hidden="false"]'));
-      check(panel, 'Misafir adına dokununca rezervasyon ayrıntısı yan panelde açılıyor', panel);
+      check(panel, '"Rezervasyon panelini aç" mevcut finans panelini açıyor (tahsilat/ücret/fatura/düzenleme)', panel);
       if (SHOT_DIR && (vp.ad === 'telefon' || vp.ad === 'masaustu')) await page.screenshot({ path: path.join(SHOT_DIR, `rezervasyon-takibi-${vp.ad}-ayrinti.png`) });
+      
+      await page.evaluate(() => { if (typeof SidePanel !== 'undefined' && SidePanel.close) SidePanel.close(); });
 
       // Gece temasi
       if (SHOT_DIR && (vp.ad === 'telefon' || vp.ad === 'masaustu')) {
@@ -203,10 +295,10 @@ function kur() {
       await context.close();
     }
 
-    // Rol kapisi: staff sekmeyi gormez, sales gorur
-    for (const [rol, gorunur] of [['staff', false], ['sales', true], ['viewer', true]]) {
+    // Rol kapisi: staff sekmeyi gormez; sales ev hazir/temizlik degistiremez; viewer hicbir seyi
+    for (const [rol, gorunur, beklenen] of [['staff', false, null], ['sales', true, 'invoice,review'], ['viewer', true, '']]) {
       const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-      await page.route('**/rest/v1/**', route => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+      await page.route('**/rest/v1/**', route => sahteSunucu(route, yazmalar, []));
       await page.goto(`http://${HOST}:${server.address().port}/?ci-browser=1&role=${rol}`, { waitUntil: 'load' });
       await page.waitForSelector('body[data-browser-quality-ready="true"]');
       const g = await page.evaluate(() => {
@@ -215,9 +307,19 @@ function kur() {
         return !!b && !b.hidden && !(nav && nav.hidden);
       });
       check(g === gorunur, `${rol}: Rezervasyon Takibi ${gorunur ? 'görünür' : 'gizli'}`, g);
+      if (gorunur) {
+        await page.evaluate(kur);
+        await page.evaluate(() => switchTab('tracking'));
+        await page.waitForSelector('#bookingOpsRoot [data-rt-row="bk-2"]');
+        await page.waitForTimeout(200);
+        const acts = await page.evaluate(() => Array.from(new Set(Array.from(document.querySelectorAll('#bookingOpsRoot [data-rt-row] [data-rt-act]')).map(b => b.getAttribute('data-rt-act')))).sort().join());
+        check(acts === beklenen, `${rol}: tek dokunuş düğmeleri yetkiye göre (${beklenen || 'hiçbiri'})`, acts);
+        const ayar = await page.evaluate(() => /Takip ayarları/.test(document.getElementById('bookingOpsRoot').innerText));
+        check(!ayar, `${rol}: takip ayarları görünmez (yalnız yönetim)`, ayar);
+      }
       await page.close();
     }
-    check(yazmalar.length === 0, 'PR 1 salt okunur: hiçbir yazma isteği gitmedi', yazmalar);
+    check(yazmalar.length === 0, 'Tablolara doğrudan yazma isteği gitmedi (yazma yalnız sürüm denetimli RPC)', yazmalar);
   } finally {
     await browser.close();
     server.close();

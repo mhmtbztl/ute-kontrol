@@ -1,16 +1,18 @@
 'use strict';
 /**
- * LEXBNB — REZERVASYON TAKIBI (hesap motoru, PR 1: salt okunur)
+ * LEXBNB — REZERVASYON TAKIBI (hesap motoru; saf, kayit yazmaz)
  *
- * Mevcut rezervasyonlarin operasyon durumunu VAR OLAN kayitlardan turetir.
- * Yeni kayit yazmaz, hicbir defteri degistirmez; finans hesabina dokunmaz.
+ * Rezervasyonlarin operasyon durumunu kayitlardan turetir. Finans hesabina dokunmaz.
  *
  *   Temizlik  -> cleaning_tasks + cleaning_task_executions (iki imza, phase45/55)
  *   Fatura    -> booking_invoice_status (phase131)
- *   Saatler   -> property_guest_settings.check_in_time / check_out_time,
- *                yoksa sistem varsayilani 14:00 / 12:00 ("varsayilan" etiketiyle)
- *   Ev hazir, degerlendirme talebi, misafir degerlendirmesi, ozel istekler:
- *                PR 2'de (phase145) gelir; burada kayit yok = "—" (bilinmiyor).
+ *   Saatler   -> property_guest_settings.check_in_time / check_out_time; yoksa
+ *                isletme varsayilani (booking_ops_settings), o da yoksa sistem
+ *                varsayilani 14:00 / 12:00. Eski 15:00/11:00 veritabani varsayilanindan
+ *                gelmis olabilecek ve onaylanmamis saat "dogrulanmamis" etiketlenir.
+ *   Ev hazir, yorum talebi, misafir degerlendirmesi -> booking_ops_status (phase145)
+ *   Ozel istekler -> booking_special_requests; operasyon notlari -> booking_ops_notes
+ *   ops verisi okunamadiysa (gocten once) bu alanlar "bilinmiyor"dur, bekliyor degil.
  *
  * Giris oncesi temizlik: rezervasyona bagli temizlik gorevi o misafirin
  * CIKISINDAN sonraki temizliktir (task_date = cikis gunu). Evi BU misafire
@@ -20,7 +22,7 @@
  *
  * Kayit yok = yapildi DEGILDIR (spec 18). Takip baslangicindan once cikis
  * yapmis rezervasyon "Takip oncesi"dir: ne tamamlandi ne bekliyor sayilir.
- * PR 1'de baslangic tarihi kayitli degildir; bugun kabul edilir.
+ * Baslangic isletme ayarindan gelir (yoksa canliya alinma tarihi, sunucu verir).
  *
  * Saat dilimi tek yerden: nowParts(tarih, saatDilimi). Isletme saat dilimi
  * ayari geldiginde yalniz cagiran bu argumani degistirir.
@@ -37,6 +39,9 @@
   // Onceki konaklama yoksa giris hazirligi icin geriye bakilan en uzun sure (gun).
   // Daha eski "yapildi" kaydi bugunku girisin hazirligi sayilmaz.
   const ARRIVAL_LOOKBACK_DAYS = 14;
+  // phase10'un kaldirilan veritabani varsayilani: onaylanmamis kayitta bu saat
+  // gercek mi varsayilandan mi geldi ayirt edilemez (phase145, kullanici onayi).
+  const LEGACY_TIMES = Object.freeze({ checkIn: '15:00', checkOut: '11:00' });
 
   const QUICK_FILTERS = Object.freeze([
     { key: 'all', label: 'Tümü' },
@@ -98,6 +103,17 @@
     const p = parts.reduce((acc, x) => { acc[x.type] = x.value; return acc; }, {});
     return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour === '24' ? '00' : p.hour}:${p.minute}` };
   }
+  /** ISO zaman damgasi -> isletme saat dilimine gore { date, time }; gecersiz -> null */
+  function partsOf(ts, timeZone) {
+    if (!ts) return null;
+    const d = new Date(ts);
+    return isFinite(d.getTime()) ? nowParts(d, timeZone) : null;
+  }
+  /** a < b ? ({date,time} ciftleri) */
+  function before(a, b) {
+    if (!a || !b) return false;
+    return a.date < b.date || (a.date === b.date && a.time < b.time);
+  }
   /** (tarih, saat) cifti simdiye gore gecti mi? */
   function reached(date, time, now) {
     if (!date) return false;
@@ -128,6 +144,34 @@
 
   function propertyKeyOf(b) { return String(b.propertyId || b.villa || ''); }
 
+  // ---- ozel istekler -----------------------------------------------------------
+  /**
+   * Istegin son zamani. Tarih verildiyse o; verilmediyse girişten ONCE eklenen
+   * istek giris saatinde beklenir; konaklama basladiktan sonra eklenen istek
+   * kendiliginden gecikmis sayilmaz (son zaman yok). Kullanici onayi, PR 1 kosul 4.
+   */
+  function requestDue(req, checkIn, checkInTime, timeZone) {
+    if (!req) return null;
+    if (req.due_at) return partsOf(req.due_at, timeZone);
+    const created = partsOf(req.created_at, timeZone);
+    const arrival = { date: checkIn, time: checkInTime || '00:00' };
+    if (created && before(created, arrival)) return arrival;
+    return null;
+  }
+  function requestSummary(list, checkIn, checkInTime, now, timeZone) {
+    const items = (list || []).filter(x => x && x.state !== 'CANCELLED')
+      .slice().sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+    let done = 0, overdue = 0;
+    const out = items.map(x => {
+      const due = requestDue(x, checkIn, checkInTime, timeZone);
+      const late = x.state === 'OPEN' && !!due && reached(due.date, due.time, now);
+      if (x.state === 'DONE') done++;
+      if (late) overdue++;
+      return Object.assign({}, x, { due, overdue: late });
+    });
+    return { total: out.length, done, open: out.length - done, overdue, items: out };
+  }
+
   // ---- satirlar --------------------------------------------------------------
   /**
    * @param {object} input
@@ -138,6 +182,8 @@
    *   accessTimes    { [propertyId]: { checkIn, checkOut } } (okunamadiysa null)
    *   now            { date, time } (nowParts)
    *   trackingStart  'YYYY-MM-DD' | null (null = bugun)
+   *   ops            { status, requests, notes } (booking_ops_service.loadAll) | null = okunamadi
+   *   defaultTimes   isletme varsayilani { checkIn, checkOut } | null
    *   isBulkSummary  fn(booking) -> bool
    *   channelName    fn(code) -> string
    */
@@ -149,6 +195,9 @@
     const channelName = typeof o.channelName === 'function' ? o.channelName : (c => String(c || '') || 'Kanal belirtilmedi');
     const props = Array.isArray(o.properties) ? o.properties : [];
     const access = o.accessTimes || {};
+    const ops = o.ops || null;
+    const tenantTimes = o.defaultTimes || {};
+    const tz = o.timeZone || DEFAULT_TIMEZONE;
     const propOf = (b) => props.find(p => (b.propertyId && p.id === b.propertyId) || (b.villa && p.key === b.villa)) || null;
 
     const active = (o.bookings || []).filter(b => b && b.checkIn && b.checkOut
@@ -181,8 +230,12 @@
       const times = (pid && access[pid]) || {};
       const inTime = normalizeTime(times.checkIn);
       const outTime = normalizeTime(times.checkOut);
-      const checkInTime = inTime || DEFAULT_TIMES.checkIn;
-      const checkOutTime = outTime || DEFAULT_TIMES.checkOut;
+      const tIn = normalizeTime(tenantTimes.checkIn), tOut = normalizeTime(tenantTimes.checkOut);
+      const checkInTime = inTime || tIn || DEFAULT_TIMES.checkIn;
+      const checkOutTime = outTime || tOut || DEFAULT_TIMES.checkOut;
+      // Onay sutunu okunduysa (phase145) ve onay yoksa, eski varsayilana esit saat dogrulanmamistir.
+      const unconfirmed = !!times.confirmKnown && !times.confirmedAt;
+      const srcOf = (t, legacy, tenant) => (t ? (unconfirmed && t === legacy ? 'unconfirmed' : 'property') : (tenant ? 'tenant' : 'default'));
 
       // Giris oncesi temizlik: onceki cikistan bu girise kadar, yapilmadi (SKIPPED) haric en yenisi.
       //  - alt sinir: onceki cikis (erken cikista one alinmis bagli gorev gunu, L-280);
@@ -252,9 +305,32 @@
       else if (stage !== 'POST') invoice = 'NOT_YET';
       else invoice = 'PENDING';
 
+      // Ev hazir / yorum talebi / degerlendirme / istekler / notlar (phase145).
+      const opsRow = ops && ops.status ? (ops.status[String(b.id)] || null) : null;
+      let ready, review;
+      if (!tracked) { ready = 'UNTRACKED'; review = 'UNTRACKED'; }
+      else if (!ops) { ready = 'UNKNOWN'; review = 'UNKNOWN'; }
+      else {
+        const rs = opsRow && opsRow.ready_state;
+        if (rs === 'READY') ready = 'DONE';
+        else if (rs === 'NOT_READY') ready = 'NOT_READY';
+        else if (stage !== 'PRE') ready = 'NONE';
+        // Onceki misafir henuz cikmamis olsa da bugunku/yakin giris icin ev hazirligi bekleyen istir
+        // (ayni gun devirde en acil is budur); temizlikteki "zamani gelmedi" kurali burada uygulanmaz.
+        else ready = (leadDays != null && leadDays > CLEANING_LEAD_DAYS) ? 'NOT_YET' : 'PENDING';
+        if (opsRow && opsRow.review_state === 'REQUESTED') review = 'DONE';
+        else review = stage === 'POST' ? 'PENDING' : 'NOT_YET';
+      }
+      const requests = ops ? requestSummary(ops.requests && ops.requests[String(b.id)], b.checkIn, checkInTime, now, tz) : null;
+      const noteList = ops ? ((ops.notes && ops.notes[String(b.id)]) || []).slice().sort((x, y) => String(y.created_at || '').localeCompare(String(x.created_at || ''))) : null;
+      const notes = noteList ? { total: noteList.length, open: noteList.filter(n => n.state === 'OPEN').length, items: noteList } : null;
+
       const pending = [];
       if (['PLANNED', 'AWAITING_APPROVAL', 'MISSING'].includes(cleaning) && stage === 'PRE') pending.push('cleaning');
+      if (ready === 'PENDING' || (ready === 'NOT_READY' && stage === 'PRE')) pending.push('ready');
       if (invoice === 'PENDING') pending.push('invoice');
+      if (tracked && review === 'PENDING') pending.push('review');
+      if (tracked && requests && requests.overdue > 0) pending.push('requests');
 
       const turnoverToday = list.some(x => x !== b && x.checkOut === b.checkIn && b.checkIn === now.date)
         || list.some(x => x !== b && x.checkIn === b.checkOut && b.checkOut === now.date);
@@ -275,7 +351,7 @@
         checkOut: b.checkOut,
         checkInTime,
         checkOutTime,
-        timeSource: { checkIn: inTime ? 'property' : 'default', checkOut: outTime ? 'property' : 'default' },
+        timeSource: { checkIn: srcOf(inTime, LEGACY_TIMES.checkIn, tIn), checkOut: srcOf(outTime, LEGACY_TIMES.checkOut, tOut) },
         nights: Math.max(0, daysBetween(b.checkIn, b.checkOut) || 0),
         pax: Number(b.pax) > 0 ? Number(b.pax) : null,
         status: b.status || null,
@@ -291,11 +367,13 @@
         departureCleaningTask: departureTask,
         invoice,
         invoiceRow: inv,
-        // PR 2 (phase145): kayit yok -> bilinmiyor; tamamlandi sayilmaz.
-        ready: tracked ? 'UNKNOWN' : 'UNTRACKED',
-        reviewRequest: tracked ? 'UNKNOWN' : 'UNTRACKED',
-        guestRating: null,
-        requests: null,
+        ready,
+        reviewRequest: review,
+        guestRating: tracked && ops ? ((opsRow && opsRow.guest_rating) || null) : null,
+        guestRatingNote: (opsRow && opsRow.guest_rating_note) || null,
+        opsRow,
+        requests,
+        notes,
         pending
       };
     });
@@ -316,8 +394,9 @@
   }
 
   /**
-   * filters: { quick, search, propertyId, channel, from, to, cleaning, invoice }
-   *   cleaning: '' | 'pending' | 'done'   invoice: '' | 'pending' | 'done'
+   * filters: { quick, search, propertyId, channel, from, to, cleaning, invoice, ready, review, rating, requests, notes }
+   *   cleaning/invoice/ready/review: '' | 'pending' | 'done'   rating: '' | 'GOOD' | 'OK' | 'BAD'
+   *   requests: '' | 'open' | 'overdue'   notes: '' | 'open'
    */
   function filterRows(rows, filters, today) {
     const f = filters || {};
@@ -332,6 +411,14 @@
       if (f.cleaning === 'done' && r.cleaning !== 'DONE') return false;
       if (f.invoice === 'pending' && r.invoice !== 'PENDING') return false;
       if (f.invoice === 'done' && r.invoice !== 'DONE') return false;
+      if (f.ready === 'pending' && !r.pending.includes('ready')) return false;
+      if (f.ready === 'done' && r.ready !== 'DONE') return false;
+      if (f.review === 'pending' && r.reviewRequest !== 'PENDING') return false;
+      if (f.review === 'done' && r.reviewRequest !== 'DONE') return false;
+      if (f.rating && r.guestRating !== f.rating) return false;
+      if (f.requests === 'open' && !(r.requests && r.requests.open > 0)) return false;
+      if (f.requests === 'overdue' && !(r.requests && r.requests.overdue > 0)) return false;
+      if (f.notes === 'open' && !(r.notes && r.notes.open > 0)) return false;
       if (q && ![r.guest, r.code, r.villaName].some(v => fold(v).includes(q))) return false;
       return true;
     });
@@ -377,8 +464,8 @@
   }
 
   return {
-    DEFAULT_TIMES, DEFAULT_TIMEZONE, CLEANING_LEAD_DAYS, ARRIVAL_LOOKBACK_DAYS, QUICK_FILTERS, SORTS, STAGE_LABELS,
-    normalizeTime, nowParts, reached, fold, cleaningState,
+    DEFAULT_TIMES, DEFAULT_TIMEZONE, CLEANING_LEAD_DAYS, ARRIVAL_LOOKBACK_DAYS, LEGACY_TIMES, QUICK_FILTERS, SORTS, STAGE_LABELS,
+    normalizeTime, nowParts, partsOf, reached, fold, cleaningState, requestDue, requestSummary,
     buildRows, filterRows, quickCounts, priorityGroup, sortRows, matchesQuick
   };
 }));

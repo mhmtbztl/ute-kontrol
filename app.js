@@ -16955,10 +16955,9 @@ function openMarketingWorkspace() {
   return loadMarketingUi().catch(() => null);
 }
 
-// REZERVASYON TAKIBI (PR 1, 25.12.2026, salt okunur): hesap, veri ve cizim
-// core/booking_ops_*.js'de, sekme acilinca yuklenir (acilis butcesi, L-163).
-const BOOKING_OPS_ENGINE_URL = 'core/booking_ops_tracking.js?v=8e175677';
-const BOOKING_OPS_UI_URL = 'core/booking_ops_ui.js?v=66c47675';
+// REZERVASYON TAKIBI (PR 1-2, 25.12.2026): hesap, veri, yazma ve cizim
+// core/booking_ops_*.js'de, sekme acilinca sirayla yuklenir (acilis butcesi, L-163).
+const BOOKING_OPS_URLS = ['core/booking_ops_tracking.js?v=21decc6d', 'core/booking_ops_service.js?v=186b84e3', 'core/booking_ops_detail.js?v=0c508dc3', 'core/booking_ops_ui.js?v=6e0af2e7'];
 let bookingOpsLoading = null;
 let bookingOpsUi = null;
 function renderBookingOpsTab() {
@@ -16966,7 +16965,7 @@ function renderBookingOpsTab() {
   if (!el) return;
   if (typeof BookingOpsUI === 'undefined') {
     if (!el.firstChild) el.textContent = 'Rezervasyon Takibi yükleniyor…';
-    bookingOpsLoading = bookingOpsLoading || loadAnalyticsScript(BOOKING_OPS_ENGINE_URL).then(() => loadAnalyticsScript(BOOKING_OPS_UI_URL))
+    bookingOpsLoading = bookingOpsLoading || BOOKING_OPS_URLS.reduce((p, u) => p.then(() => loadAnalyticsScript(u)), Promise.resolve())
       .then(() => { if (document.getElementById('tab-tracking')?.classList?.contains('active')) renderBookingOpsTab(); },
         () => { bookingOpsLoading = null; el.textContent = 'Rezervasyon Takibi yüklenemedi. Bağlantınızı kontrol edip sekmeyi yeniden açın.'; });
     return;
@@ -16976,7 +16975,9 @@ function renderBookingOpsTab() {
       appData: () => appData, tenantId: () => activeTenant?.id, userId: () => activeSaaSUser?.id,
       db: () => (isCloudTenant(activeTenant?.id) ? supabaseClient : null), ops: getOperationsApi,
       isBulkSummary: isBulkSummaryBooking, channelName: getChannelDisplayName, open: openBookingDetailsPanel,
-      isActive: () => !!document.getElementById('tab-tracking')?.classList?.contains('active')
+      isActive: () => !!document.getElementById('tab-tracking')?.classList?.contains('active'),
+      can: () => ({ ready: canManageOperationsRole(), ops: canManageOperationsRole(), sales: canWriteSalesRole(), invoice: canWriteSalesRole() || canWriteLedgerRole(), manage: canManageTenantRole() }),
+      inspect: inspectCleaningExecution, markDone: markCleaningDone, confirm: uiAskConfirm
     });
   }
   bookingOpsUi.render();
@@ -19297,12 +19298,15 @@ async function savePropertyAccessFromForm(propertyId) {
   if (!filled && !propertyAccessLoadedRow) return { skipped: true };
   const tenantId = getActiveTenantId();
   requireCloudForWrite('Saha ve giriş bilgileri', tenantId);
-  // Saat sutunlari NULL olunca misafir mesajlari varsayilan saati kaybeder;
-  // bos saat yazilmaz, mevcut deger korunur.
+  // Bos saat yazilmaz, mevcut deger korunur (phase145'ten sonra yeni kayitta NULL kalir).
   if (!row.check_in_time) delete row.check_in_time;
   if (!row.check_out_time) delete row.check_out_time;
-  const { error } = await supabaseClient.from('property_guest_settings')
-    .upsert({ ...row, tenant_id: tenantId, property_id: propertyId }, { onConflict: 'tenant_id,property_id' });
+  // Kullanicinin girdigi/degistirdigi saat dogrulanmistir (Rezervasyon Takibi, phase145).
+  const old = propertyAccessLoadedRow || {};
+  if ((row.check_in_time || row.check_out_time) && (!propertyAccessLoadedRow || row.check_in_time !== old.check_in_time || row.check_out_time !== old.check_out_time)) row.times_confirmed_at = new Date().toISOString();
+  const up = r => supabaseClient.from('property_guest_settings').upsert({ ...r, tenant_id: tenantId, property_id: propertyId }, { onConflict: 'tenant_id,property_id' });
+  let { error } = await up(row);
+  if (error && row.times_confirmed_at && /42703|PGRST204|times_confirmed_at/.test(`${error.code} ${error.message}`)) { delete row.times_confirmed_at; ({ error } = await up(row)); }
   if (error) throw error;
   return { saved: true };
 }

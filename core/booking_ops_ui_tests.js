@@ -67,7 +67,7 @@ console.log('\n== A. Kaynak sınırları ==');
   check(!/innerHTML|outerHTML|insertAdjacentHTML/.test(code), 'A1. innerHTML / insertAdjacentHTML yok');
   check(!/setAttribute\(\s*['"]style|['"]style['"]\s*:/.test(code) && !/\son[a-z]+=/.test(code), 'A2. Satır içi style= ve on* işleyici yok (CSP)');
   check(!/\.(insert|update|upsert|delete|rpc)\(|fetch\(/.test(code) && (code.match(/(?<!Array)\.from\(/g) || []).length === 1 && /from\('property_guest_settings'\)/.test(code),
-    'A3. Tek sorgu saat okumasıdır; hiçbir kayıt yazılmaz (PR 1 salt okunur)');
+    'A3. Arayüz modülü veritabanına doğrudan yazmaz (yazma yalnız booking_ops_service üzerinden)');
   const eng = fs.readFileSync(path.join(__dirname, 'booking_ops_tracking.js'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   check(!/supabase|\.from\(|fetch\(|localStorage/.test(eng), 'A4. Motor saf: ağ ve depolama yok');
   // Acilis butcesi (L-163, 2,22 MiB; PR 1 sonunda bosluk ~3,5 KB): takip modulleri acilista
@@ -186,9 +186,13 @@ console.log('\n== E. Arama, ayrıntı, boş durum ==');
   search.value = 'ayse';
   fire(root, search, 'input');
   check(root.byTag('tbody')[0].children.length === 1 && root.byTag('tbody')[0].children[0].getAttribute('data-rt-row') === 'b', 'E1. Arama anında süzer (Ayşe ~ ayse)');
-  const btn = root.querySelector('[data-rt-open="b"]');
+  const btn = root.querySelector('[data-rt-expand="b"]');
   fire(root, btn, 'click');
-  check(opened === 'b', 'E2. Misafir adı rezervasyon ayrıntısını açar (ayrı sayfa yok)');
+  const panel = root.querySelector('[data-rt-open="b"]');
+  check(opened === null && root.querySelector('[data-rt-expand="b"]').getAttribute('aria-expanded') === 'true' && !!panel,
+    'E2. Misafir adı operasyon detayını açar; finans paneli açılmaz (PR 2 madde 7)');
+  fire(root, panel, 'click');
+  check(opened === 'b', 'E2b. Finans paneli detaydaki ayrı düğmeyle açılır (madde 8)');
   const search2 = root.querySelector('[data-rt-field="search"]');
   search2.value = 'zzzz';
   fire(root, search2, 'input');
@@ -277,6 +281,152 @@ console.log('\n== F. Uygulamaya bağlantı (mountApp) ==');
     const okunamadi = hucre(false); const okundu = hucre(true);
     check(okunamadi.td === '—' && okunamadi.root.textContent.includes('kesilmedi anlamına gelmez') && /Bekliyor/.test(okundu.td),
       'G7. Uygulama bağlantısı okunamayan faturayı bilinmiyor geçirir; okunabilen kesilmemiş fatura "Bekliyor"', [okunamadi.td, okundu.td]);
+  }
+  console.log('\n== H. Tek dokunuş ve açılır detay (PR 2) ==');
+  {
+    const D = require('./booking_ops_detail.js');
+    const opsBos = { status: {}, requests: {}, notes: {} };
+    const tasksEx = tasks.map(t => Object.assign({}, t, { execution: { id: 'ex-' + t.id, status: 'CLEANED' } }));
+    const rowsOps = E.buildRows({ bookings, cleaningTasks: tasksEx, invoiceRows: [], properties: PROPS, now: NOW, trackingStart: '2026-12-01', ops: opsBos });
+    const mk = (extra, onAction) => {
+      const root = new Node('div');
+      const ui = UI.mount(root, { getData: () => Object.assign({ rows: rowsOps, today: NOW.date, properties: PROPS, channels: [], opsReady: true }, extra), isPhone: () => false, detail: D, onAction });
+      ui.render();
+      return { root, ui };
+    };
+    let r = mk({ can: {} });
+    check(r.root.querySelectorAll('[data-rt-act]').length === 0, 'H1. Yetkisi olmayan (ör. izleyici) durum etiketlerini görür, düğme yok');
+    const calls = [];
+    const full = { ready: true, sales: true, invoice: true, ops: true, manage: false };
+    r = mk({ can: full }, (...a) => calls.push(a));
+    const aRow = r.root.querySelector('[data-rt-row="a"]');
+    const btns = aRow.all().filter(n => n.hasAttribute && n.hasAttribute('data-rt-act'));
+    check(btns.map(b => b.getAttribute('data-rt-act')).join() === 'ready,cleaning,invoice,review', 'H2. Dört temel durum tek dokunuş düğmesi (ev hazır, temizlik, fatura, yorum)', btns.map(b => b.getAttribute('data-rt-act')));
+    check(btns.every(b => b.tagName === 'BUTTON' && /: /.test(b.getAttribute('aria-label') || '') && b.byClass('rt-st__label').length === 1), 'H3. Düğmeler simge/etiket taşır ve erişilebilir adı durumu söyler', btns.map(b => b.getAttribute('aria-label')));
+    fire(r.root, btns[0], 'click');
+    check(calls.length === 1 && calls[0][0] === 'ready' && calls[0][1] === 'a', 'H4. Ev hazır dokunuşu işlemi çağırır', calls);
+    r = mk({ can: { ready: false, sales: true, invoice: true, ops: false } }, () => {});
+    const sAct = r.root.querySelector('[data-rt-row="a"]').all().filter(n => n.hasAttribute && n.hasAttribute('data-rt-act')).map(b => b.getAttribute('data-rt-act'));
+    const rowsNoExec = E.buildRows({ bookings, cleaningTasks: tasks, invoiceRows: [], properties: PROPS, now: NOW, trackingStart: '2026-12-01', ops: opsBos });
+    const r0 = new Node('div');
+    UI.mount(r0, { getData: () => ({ rows: rowsNoExec, today: NOW.date, properties: PROPS, channels: [], opsReady: true, can: full }), isPhone: () => false, detail: D }).render();
+    check(!r0.querySelector('[data-rt-row="a"]').all().some(n => n.getAttribute && n.getAttribute('data-rt-act') === 'cleaning'),
+      'H4b. "Onay bekliyor" ama denetim kaydı (icra) okunamadıysa temizlik düğmesi çıkmaz');
+    check(sAct.join() === 'invoice,review', 'H5. Satış rolü ev hazır ve temizliği değiştiremez; fatura ve yorum değişir', sAct);
+    r = mk({ can: full, busy: true }, () => {});
+    check(r.root.querySelectorAll('[data-rt-act]').every(b => b.hasAttribute('disabled')), 'H6. Kayıt sürerken düğmeler kilitli (çift dokunuş iki yazma yapmaz)');
+    r = mk({ can: full, opsReady: false }, () => {});
+    const notOps = r.root.querySelector('[data-rt-row="a"]').all().filter(n => n.hasAttribute && n.hasAttribute('data-rt-act')).map(b => b.getAttribute('data-rt-act'));
+    check(!notOps.includes('ready') && !notOps.includes('review') && !notOps.includes('invoice'), 'H7. Takip verisi okunamadıysa ev hazır/yorum/fatura düğmesi yok (yanlış kayıt riski)', notOps);
+    const flashCalls = [];
+    r = mk({ can: full, flash: { tone: 'ok', text: 'Kaydedildi', undo: true } }, (...a) => flashCalls.push(a));
+    fire(r.root, r.root.querySelector('[data-rt-undo]'), 'click');
+    check(flashCalls.length === 1 && flashCalls[0][0] === 'undo' && r.root.textContent.includes('Kaydedildi'), 'H8. Bildirimdeki "Geri al" işlemi çağırır');
+    r = mk({ can: full, flash: { tone: 'conflict', text: 'başka biri', retry: true } }, () => {});
+    check(!!r.root.querySelector('[data-rt-retry]') && !r.root.querySelector('[data-rt-undo]'), 'H9. Çakışmada "Yeniden uygula" çıkar');
+    r = mk({ can: full }, () => {});
+    fire(r.root, r.root.querySelector('[data-rt-expand="a"]'), 'click');
+    const det = r.root.querySelector('[data-rt-detail="a"]');
+    check(!!det && det.textContent.includes('Özel istekler') && det.textContent.includes('Misafir değerlendirmesi') && det.textContent.includes('Operasyon notları') && !!det.querySelector('[data-rt-open="a"]'),
+      'H10. Detay: istekler, değerlendirme, notlar ve ayrı "Rezervasyon panelini aç"');
+    const seg = det.querySelectorAll('[data-rt-act]').filter(b => b.getAttribute('data-rt-act') === 'rating').map(b => b.textContent);
+    check(seg.join() === 'İyi,Orta,Kötü', 'H11. Misafir değerlendirmesi İyi / Orta / Kötü', seg);
+    const hist = det.querySelector('[data-rt-act]') && det.querySelectorAll('[data-rt-act]').find(b => b.getAttribute('data-rt-act') === 'history');
+    check(!!hist && hist.getAttribute('aria-expanded') === 'false' && !det.byClass('rt-history').length, 'H12. İşlem geçmişi kapalı gelir (ana görünümü kalabalıklaştırmaz)');
+    r = mk({ can: Object.assign({}, full, { manage: true }), settingsVisible: true, settings: { tracking_start: '2026-12-01', version: 0 }, suspects: [{ id: 'p-zirve', name: 'Villa Zirve', checkIn: '15:00', checkOut: '11:00' }] }, () => {});
+    check(r.root.textContent.includes('1 mülkte saat doğrulanmadı') && !!r.root.querySelector('[data-rt-ref="p-zirve"]'), 'H13. Yönetim, doğrulanmamış 15:00/11:00 saatlerini görür ve tek tek onaylar');
+    r = mk({ can: full, settingsVisible: false }, () => {});
+    check(!r.root.textContent.includes('Takip ayarları'), 'H14. Takip ayarları yönetim dışına görünmez');
+  }
+
+  console.log('\n== S. mountApp yazma akışı (sahte servis) ==');
+  {
+    const D = require('./booking_ops_detail.js');
+    const bugun = E.nowParts(new Date(), E.DEFAULT_TIMEZONE).date;
+    const gun = n => new Date(Date.parse(bugun + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+    const yaz = [];
+    let cevap = null;
+    const svc = {
+      MESSAGES: { NOT_FOUND: 'yok', ERROR: 'hata' },
+      loadAll: async () => ({ schemaReady: true, status: {}, requests: {}, notes: {}, settings: { tracking_start: gun(-30), version: 0 }, times: {}, errors: [] }),
+      setStatus: async (db, t, b, field, value, version, note) => { yaz.push(['status', b, field, value, version, note]); return cevap ? cevap() : { ok: true, row: { booking_id: b, tenant_id: t, ready_state: field === 'ready' ? value : null, review_state: field === 'review' ? value : null, version: version + 1 } }; },
+      saveRequest: async (db, t, b, req) => { yaz.push(['request', b, req]); return { ok: true, row: Object.assign({ id: req.id || 'r1', booking_id: b, created_at: new Date().toISOString() }, req, { id: req.id || 'r1', version: (req.version || 0) + 1 }) }; },
+      saveNote: async () => ({ ok: true, row: {} }),
+      setInvoice: async (db, t, b, inv) => { yaz.push(['invoice', b, inv]); return { ok: true, row: Object.assign({ booking_id: b }, inv, { version: (inv.version || 0) + 1 }) }; },
+      setSettings: async () => ({ ok: true, row: {} }), confirmTimes: async () => ({ ok: true, row: {} }), loadHistory: async () => ({ ok: true, rows: [] })
+    };
+    const app = {
+      bookings: [{ id: 'k1', propertyId: 'p-zirve', villa: 'zirve', guest: 'Deniz', checkIn: gun(1), checkOut: gun(3), status: 'CONFIRMED', channel: 'AIRBNB' },
+        { id: 'k0', propertyId: 'p-zirve', villa: 'zirve', guest: 'Önceki', checkIn: gun(-2), checkOut: gun(0), status: 'CHECKED_OUT', channel: 'AIRBNB' }],
+      cleaningTasks: [{ id: 'ct1', propertyId: 'p-zirve', villa: 'zirve', bookingId: 'k0', date: gun(0), status: 'PLANNED' }],
+      cleaningExecutions: [], bookingInvoiceStatus: [], villas: { zirve: { id: 'p-zirve', name: 'Villa Zirve' } }
+    };
+    let onay = true, sorulan = [], inspected = [], marked = [];
+    const root = new Node('div');
+    const ui = UI.mountApp(root, { appData: () => app, tenantId: () => 'T1', userId: () => 'U1', db: () => ({}), ops: () => null, isActive: () => true,
+      service: svc, detail: D, can: () => ({ ready: true, sales: true, invoice: true, ops: true, manage: true }),
+      confirm: async (q) => { sorulan.push(q.message); return onay; }, inspect: async (id) => { inspected.push(id); return true; }, markDone: async (id) => { marked.push(id); return true; } });
+    ui.render();
+    await new Promise(r => setTimeout(r, 0));
+    const hazir = () => root.querySelector('[data-rt-row="k1"]').all().find(n => n.getAttribute && n.getAttribute('data-rt-act') === 'ready');
+    check(!!hazir() && /Bekliyor/.test(hazir().textContent), 'S1. Yarın giriş, kayıt yok: ev hazır "Bekliyor" ve dokunulabilir', hazir() && hazir().textContent);
+    await ui.action('ready', 'k1');
+    check(yaz[0] && yaz[0][2] === 'ready' && yaz[0][3] === 'READY' && yaz[0][4] === 0 && /Hazır/.test(hazir().textContent) && ui._flash().undo,
+      'S2. Tek dokunuş: sürüm 0 ile READY yazılır, ekran "Hazır", geri al sunulur', yaz[0]);
+    await ui.action('undo');
+    check(yaz[1] && yaz[1][3] === null && yaz[1][4] === 1, 'S3. Geri al önceki değeri (kayıt yok = boş) güncel sürümle yazar', yaz[1]);
+    // Cakisma: baskasi once "hazir degil" yazmis
+    cevap = () => ({ conflict: true, current: { booking_id: 'k1', ready_state: 'NOT_READY', version: 5 } });
+    await ui.action('ready', 'k1');
+    const f = ui._flash();
+    check(f.tone === 'conflict' && f.retry && /Hazır değil/.test(hazir().textContent), 'S4. Çakışmada yazılmaz; güncel kayıt gösterilir ve kullanıcıya söylenir', f);
+    cevap = null;
+    await ui.action('retry');
+    const son = yaz[yaz.length - 1];
+    check(son[3] === 'READY' && son[4] === 5, 'S5. "Yeniden uygula" niyeti (READY) güncel sürüm 5 üzerine yazar; tersine çevirmez', son);
+    // Fatura: geri alma yok, kesildiyse geri donus onayla
+    await ui.action('invoice', 'k0');
+    const inv = yaz.find(x => x[0] === 'invoice');
+    check(inv && inv[2].status === 'ISSUED' && inv[2].invoice_date === bugun && !ui._flash().undo && app.bookingInvoiceStatus.length === 1,
+      'S6. Fatura tek dokunuşla "kesildi" (bugünün tarihi); genel geri alma yok; uygulama verisi güncellenir', inv);
+    onay = false; sorulan = [];
+    const n0 = yaz.length;
+    await ui.action('invoice', 'k0');
+    check(sorulan.length === 1 && /kesilmedi/.test(sorulan[0]) && yaz.length === n0, 'S7. Kesilmiş faturayı geri almak onay ister; vazgeçilirse yazılmaz', sorulan);
+    // Temizlik: personel imzasi yokken dogrudan "yapildi" ayri onay ister
+    sorulan = [];
+    await ui.action('cleaning', 'k1');
+    check(sorulan.length === 1 && /imzası KAYDEDİLMEZ/.test(sorulan[0]) && marked.length === 0, 'S8. İmzasız temizliği "yapıldı" yapmak açık onay ister; vazgeçilirse hiçbir şey yazılmaz', sorulan);
+    onay = true;
+    await ui.action('cleaning', 'k1');
+    check(marked.join() === 'ct1' && !ui._flash().undo, 'S9. Onaylanınca mevcut "yapıldı" akışı çağrılır (gider orada doğar); geri al sunulmaz', marked);
+    app.cleaningExecutions = [{ id: 'ex1', cleaning_task_id: 'ct1', status: 'CLEANED' }];
+    app.cleaningTasks = [{ id: 'ct1', propertyId: 'p-zirve', villa: 'zirve', bookingId: 'k0', date: gun(0), status: 'PLANNED', workflowState: 'AWAITING_INSPECTION', execution: { id: 'ex1', status: 'CLEANED' } }];
+    ui.render();
+    sorulan = [];
+    await ui.action('cleaning', 'k1');
+    check(inspected.join() === 'ex1' && sorulan.length === 0, 'S10. Temizlikçi imzaladıysa dokunuş mevcut yönetici kontrolünü (inspect) çağırır', inspected);
+    // Ozel istek: son zaman Istanbul saatiyle
+    root.querySelector('[data-rt-expand="k1"]');
+    ui.state();
+    const draftEl = { getAttribute: k => (k === 'data-rt-draft' ? 'req:k1' : null), value: 'Bebek yatağı' };
+    fire(root, draftEl, 'input');
+    fire(root, { getAttribute: k => (k === 'data-rt-draft' ? 'reqdue:k1' : null), value: gun(1) + 'T13:30' }, 'input');
+    await ui.action('req-add', 'k1');
+    const rq = yaz.find(x => x[0] === 'request');
+    check(rq && rq[2].description === 'Bebek yatağı' && rq[2].due_at === gun(1) + 'T13:30:00+03:00' && ui._flash().undo, 'S11. Özel istek son zamanı İstanbul saatiyle yazılır; geri al = iptal', rq && rq[2]);
+    await ui.action('undo');
+    const iptal = yaz.filter(x => x[0] === 'request').pop();
+    check(iptal[2].state === 'CANCELLED' && iptal[2].id === 'r1' && iptal[2].description === 'Bebek yatağı', 'S12. Eklemeyi geri almak isteği iptal eder (silmez; geçmiş kalır)', iptal[2]);
+    // Gocten once: dugme yok, not
+    const root2 = new Node('div');
+    const svc2 = Object.assign({}, svc, { loadAll: async () => ({ schemaReady: false, status: {}, requests: {}, notes: {}, settings: null, times: {}, errors: [] }) });
+    UI.mountApp(root2, { appData: () => app, tenantId: () => 'T2', userId: () => 'U1', db: () => ({}), ops: () => null, isActive: () => true,
+      service: svc2, detail: D, can: () => ({ ready: true, sales: true, invoice: true, ops: true, manage: true }) }).render();
+    await new Promise(r => setTimeout(r, 0));
+    const acts2 = root2.querySelectorAll('[data-rt-act]').map(b => b.getAttribute('data-rt-act'));
+    check(root2.textContent.includes('phase145') && !acts2.includes('ready') && !acts2.includes('review') && !acts2.includes('invoice'),
+      'S13. Göç uygulanmadıysa ekran söyler; ev hazır/yorum/fatura düğmesi çıkmaz', acts2);
   }
   console.log(`\nbooking_ops_ui_tests: ${pass} geçti, ${fail} kaldı`);
   if (fail) process.exit(1);

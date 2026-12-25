@@ -549,12 +549,32 @@ Temizlik mevcut iki imzalı akıştan, fatura phase131'den okunur; paralel durum
 temizlik ≠ rezervasyona bağlı görev:** bağlı görev o misafirin ÇIKIŞ temizliğidir (task_date = çıkış);
 evi bu misafire hazırlayan, aynı mülkte önceki çıkıştan bu girişe kadarki temizliktir. İmzalanmış temizlik
 zamanlamadan bağımsız "Onay bekliyor" gösterilir. Pencerenin alt sınırı önceki çıkıştır (erken çıkışta öne alınmış bağlı görev günü, L-280; "Çıkış yaptı" önceki misafir çıkmış sayılır), önceki konaklama yoksa 14 gün (`ARRIVAL_LOOKBACK_DAYS`); önceki konaklamaya bağlı görev de bu sınıra uyar (yapılmış görev tarih değişince taşınmaz). Gerçek durum aşamayı belirler: giriş günü geldiyse CHECKED_OUT = çıkış sonrası (konaklayanlarda yok, fatura takibi başlar, "Geçmiş"te), CHECKED_IN = konaklama. Fatura tablosu okunamadıysa fatura "—" (UNKNOWN), bekliyor sayılmaz. Saat okuması işletme değişiminde askıda kalmaz (`loadingFor`). başka bir etkin konaklamaya bağlı görev aday değildir (satış rolü iptal/tarih değiştirince görev yazılamaz, eski tarihte kalır); iptal/bilinmeyen rezervasyonun görevi yalnız DONE ise sayılır. Kayıt yok ≠ yapıldı; takip başlangıcından önce çıkmış
-konaklama "Takip öncesi" (PR 1'de başlangıç = bugün; PR 2'de ayar). Saat `property_guest_settings`'ten
+konaklama "Takip öncesi" (başlangıç ayarı aşağıda, PR 2). Saat `property_guest_settings`'ten
 (yalnız iki sütun), yoksa 14:00/12:00 "varsayılan" etiketiyle; "şimdi" yalnız `nowParts(tarih, saatDilimi)`.
 Filtre tercihi cihazda, kullanıcı kimliğiyle (görünüm tercihi, iş verisi değil); görünüm masaüstü/telefon ayrı (`view`/`viewPhone`, telefonda varsayılan kart). Telefonda arama + tek "Filtre" paneli, etkin filtre × ile kalkan etiket; kart başlığı villa, altında misafir; durum hapı "Bugün giriş/çıkış", "Konaklıyor", "Yaklaşan · N gün". Yüzen ＋ bu sekmede telefonda gizli (kart durumlarını örtüyordu; ekleme üst çubukta). app.js yükleyicisi ≤ 2 KB ve tek bağ `renderBookingOpsTab` (`booking_ops_ui_tests` A5–A7); PR 2/3 kodu ayrı tembel modüle, verisi sekme açılınca okunur. Plan ve 15:00 varsayılanı: `docs/REZERVASYON_TAKIBI_PLAN.md`. Staff görmez (rezervasyon
 RLS'i `can_read_sales`). Ağı `booking_ops_tracking_tests`, `booking_ops_ui_tests`,
-`scripts/booking_ops_browser_test.js`. PR 2: phase145 (ev hazır, değerlendirme talebi/puanı, özel istek,
-not, işlem geçmişi); PR 3: uyarılar, özet çubuğu, ilerleme.
+`scripts/booking_ops_browser_test.js`.
+**PR 2 (phase145, 25.12.2026; üretimde BEKLİYOR).** Yazma yalnız sürüm denetimli RPC'lerle; tablolar istemciye
+salt okunur (`can_read_sales`). Ev hazır rezervasyon başınadır (`booking_ops_status`; Phase 36 mülk hazırlığından
+bağımsız), yazma `can_manage_operations`; yorum talebi ve misafir değerlendirmesi (İyi/Orta/Kötü + not)
+`can_write_sales`; özel istek (`booking_special_requests`) satış-yazma ya da operasyon; notun metni değişmez,
+yalnız Açık/Çözüldü. Fatura durumu `set_booking_invoice_status` ile `can_write_sales` **veya** `can_write_ledger`
+(yalnız fatura; silme satışta kalır). Temizlik düğmesi mevcut iki imzalı akışı çağırır: imzalı iş →
+`inspectCleaningExecution`; imzasız planlı iş → açık uyarıyla `markCleaningDone` ("temizlikçi imzası
+kaydedilmez"); gider/borç mevcut kurallarla tek kez doğar, finansal geçişlerde genel geri alma yok.
+Çakışma `VERSION_CONFLICT` + güncel satır döner (istisna değil, phase102 dersi); ekran güncel hâli gösterir,
+"Yeniden uygula" niyeti yeni sürüme yazar. İşlem geçmişi (`booking_ops_events`) yalnız tetikleyiciyle yazılır;
+temizlik görevi/imza ve fatura değişiklikleri dahil, değerlendirme notunun metni kaydedilmez; restore için
+`SIDE_EFFECTS`. Takip başlangıcı ayarı yoksa phase145'in uygulandığı İstanbul günü (işletme sonra açıldıysa o
+gün); değiştirmek `can_manage_tenant`. Özel istek son zamanı yoksa girişten önce eklenen istek giriş saatinde
+beklenir, konaklama başladıktan sonra eklenen kendiliğinden gecikmez. **15:00/11:00:** phase145 iki sütunun
+varsayılanını kaldırır, mevcut satırlara dokunmaz; `times_confirmed_at` boş ve tam 15:00/11:00 olan saat
+"doğrulanmamış" yazılır, Takip ayarlarında "Doğru" ile onaylanır (saat değişmez). KVKK silme istek/not/puanı
+siler; sıfırlama cascade, ayar korunur. Kod `core/booking_ops_service.js` (veri), `core/booking_ops_detail.js`
+(açılır detay, ayarlar); misafir adı detayı açar, finans paneli "Rezervasyon panelini aç" düğmesindedir.
+Göç yokken ekran PR 1 gibi salt okunur kalır ve bunu söyler. Telefonda dokunma hedefi ≥ 40 px. Ağı ayrıca
+`booking_ops_service_tests`, `phase145_booking_ops_live_tests` (35 iddia, test projesi). PR 3: uyarılar,
+özet çubuğu, ilerleme.
 
 **Toplu aktarım özeti (`isBulkSummaryBooking`, "TOPLU AKTARIM — Ocak 2026") toplam
 metriklere girer, kayıt ve gün başı metriklere girmez (L-103).** Ciro, gece,

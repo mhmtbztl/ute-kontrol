@@ -6,7 +6,7 @@ uygulanır.
 Hedef (kullanıcı): telefonda olabildiğince çok rezervasyonu görmek, kritik durumu hemen ayırt etmek, işi en
 az dokunuşla bitirmek.
 
-## PR 1 — salt okunur ekran (bu PR)
+## PR 1 — salt okunur ekran
 
 Liste, kart, filtre ve sıralama. Kayıt yazmaz, göç yok, finans hesabına dokunmaz.
 
@@ -116,6 +116,25 @@ Kullanıcı kabul turu (25.12.2026) ile eklenenler:
 - **Mevcut rezervasyon paneli korunur:** tahsilat, ücret, fatura ve düzenleme için ayrı bir eylem
   ("Rezervasyonu aç"). Misafir adına dokunmak detay alanını açar; panel ayrı düğmeden açılır.
 - Dokunma hedefi en az 40 px. Telefonda yüzen "＋" yine gizli kalır.
+
+### PR 2 — yapılan (25.12.2026)
+
+- Göç `supabase/migration_phase145_booking_ops_tracking.sql`: beş yeni tablo (`booking_ops_settings`,
+  `booking_ops_status`, `booking_special_requests`, `booking_ops_notes`, `booking_ops_events`), yedi RPC,
+  fatura `note` + `version`, saat sütunlarının varsayılanı kaldırıldı, `times_confirmed_at`. Test projesine
+  uygulandı; üretimde bekliyor.
+- Bütçe: kod sekme açılınca sırayla yüklenen dört modülde (`booking_ops_tracking`, `booking_ops_service`,
+  `booking_ops_detail`, `booking_ops_ui`); `index.html`'e etiket eklenmedi, app.js yükleyici ≤ 2 KB.
+  (Planlanan ayrı `booking_ops_actions.js` yerine yazma `booking_ops_service.js` içinde.)
+- Ev hazır kaydı yoksa: girişe 2 günden fazla varsa "Zamanı gelmedi", yoksa "Bekliyor". Önceki misafirin
+  çıkmamış olması koşul değildir (aynı gün devirde ev hazırı bugün beklenir).
+- Temizlikçi imzası olmadan "yapıldı": ayrı onay penceresi, işlem geçmişinde "temizlikçi imzası yok".
+- Fatura "Kesildi" → "Kesilmedi" geri dönüşü onay ister; finansal geçişlerde "Geri al" yok.
+- Rezervasyon kayıt ve iptal yolları değişmedi; iptal edilmiş rezervasyonda yazma `BOOKING_CANCELLED`.
+
+**Üretime alma sırası:** önce kod (göç yokken ekran salt okunur kalır ve bunu söyler), sonra göç. Göç
+Supabase SQL Editor'de elle, ayrı onayla uygulanır; doğrulama `schema_migrations` 145 ve anon
+`rpc/set_booking_ops_status` → `401 42501`.
 
 ## PR 3 — uyarılar, özet, ilerleme
 

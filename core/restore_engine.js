@@ -37,7 +37,8 @@
   //   guests           -> guest_consent_events    (audit_guest_marketing_consent)
   //   tenant_invitations -> invitation_delivery_outbox (enqueue_invitation_delivery)
   //   tenants          -> lead_source_catalog     (seed_lead_source_catalog_for_new_tenant, phase59)
-  const SIDE_EFFECTS = ['tenant_booking_channels', 'guest_consent_events', 'invitation_delivery_outbox', 'lead_source_catalog', 'ad_metric_period_days'];
+  //   cleaning_tasks, booking_invoice_status, takip tablolari -> booking_ops_events (phase145 gecmisi)
+  const SIDE_EFFECTS = ['tenant_booking_channels', 'guest_consent_events', 'invitation_delivery_outbox', 'lead_source_catalog', 'ad_metric_period_days', 'booking_ops_events'];
   // Verinin kendisinden TURETILEN yan etki: yedekte bu tablo hic yoksa (uygulama
   // ici isletme yedegi, kullaniciya kapali tablo) tetikleyicinin yeniden urettigi
   // satirlar dogrudur ve silinmez. Davet kuyrugu gibi disari etki edenler silinir.
