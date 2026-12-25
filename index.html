@@ -17,7 +17,7 @@
   <meta http-equiv="Expires" content="0">
   <!-- Gece/Gunduz: tema stil sayfasindan once secilir (yanip sonme olmaz); yazi tipi sistemindir -->
   <script src="core/theme.js?v=81e24fd9"></script>
-  <link rel="stylesheet" href="style.css?v=8472eff7">
+  <link rel="stylesheet" href="style.css?v=5705f584">
   <link rel="stylesheet" href="analytics.css?v=336d108b">
   <script src="supabase.umd.js?v=3810661a"></script>
   <script src="core/xlsx_import_worker.js?v=b0939d47"></script>
@@ -338,12 +338,13 @@
 
   <!-- Navigation Tabs: Canonical Sections -->
   <nav class="nav-tabs">
-    <!-- Menu 10 kalem (ENVANTER, 30.09.2026; Analiz 05.11.2026). Raporlar sekmesi kalkti: disa
+    <!-- Menu 11 kalem (ENVANTER, 30.09.2026; Analiz 05.11.2026; Rezervasyon Takibi 25.12.2026). Raporlar sekmesi kalkti: disa
          aktarim Finans basliginda, kanal dagilimi Pazarlama'da.
          Analiz Merkezi ust cubuktaki "ChatGPT'ye sor" dugmesiyle acilir.
          Misafirler ile Satis tek menu kalemi; sayfa icinde Talepler | Misafirler. -->
     <button class="tab-btn active" data-onclick="switchTab('executive')">Bugün</button>
     <button class="tab-btn" data-onclick="switchTab('reservations')">Rezervasyonlar</button>
+    <button class="tab-btn" data-onclick="switchTab('tracking')">Rezervasyon Takibi</button>
     <button class="tab-btn" data-onclick="switchTab('properties')">Mülkler</button>
     <button class="tab-btn" data-onclick="switchTab('operations')">Operasyon</button>
     <button class="tab-btn" data-onclick="switchTab('leads')">Misafirler ve Satış</button>
@@ -701,6 +702,16 @@
       </section>
 
           </div>
+
+    <!-- ======================================================= -->
+    <!-- TAB: REZERVASYON TAKIBI (core/booking_ops_ui.js cizer; sabit deger yok) -->
+    <!-- ======================================================= -->
+    <div id="tab-tracking" class="tab-content lex-screen">
+      <div class="lex-headrow">
+        <h1 class="lex-title">Rezervasyon Takibi</h1>
+      </div>
+      <div id="bookingOpsRoot" class="rt-root"></div>
+    </div>
 
     <!-- ======================================================= -->
     <!-- TAB: ANALIZ (core/analytics_ui.js cizer; sabit deger yok) -->
@@ -3771,7 +3782,7 @@
   <script src="core/lex_ui.js?v=d7b70a28"></script>
   <script src="core/color_picker.js?v=8457ca4c"></script>
   <script src="core/task_page.js?v=83a423dc"></script>
-  <script src="app.js?v=98e7ecc3"></script>
+  <script src="app.js?v=5b730128"></script>
   <script src="core/property_analysis_context_ui.js?v=cac26629"></script>
 </body>
 </html>

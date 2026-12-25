@@ -542,6 +542,20 @@ varsayılanı ve içe aktarım aynı sınırı kullanır. Rezervasyonlar sayfas�
 ve mülk seçimiyle aynıdır; orada değişen ay/mülk üstte de değişir (hafta görünümü
 yalnız takvim penceresidir). Göç gerekmedi. Ağı `g9_canli_tests` L-300a–n.
 
+**Rezervasyon Takibi (kullanıcı onayı 25.12.2026, üç PR; PR 1 salt okunur).** Menüde 11. kalem
+(`switchTab('tracking')`); hesap `core/booking_ops_tracking.js`, çizim ve veri `core/booking_ops_ui.js`
+(`mountApp`), ikisi sekme açılınca yüklenir — app.js'te yalnız ince yükleyici (açılış bütçesi L-163).
+Temizlik mevcut iki imzalı akıştan, fatura phase131'den okunur; paralel durum alanı açılmaz. **Giriş öncesi
+temizlik ≠ rezervasyona bağlı görev:** bağlı görev o misafirin ÇIKIŞ temizliğidir (task_date = çıkış);
+evi bu misafire hazırlayan, aynı mülkte önceki çıkıştan bu girişe kadarki temizliktir. İmzalanmış temizlik
+zamanlamadan bağımsız "Onay bekliyor" gösterilir. Pencerenin alt sınırı önceki çıkıştır (erken çıkışta öne alınmış bağlı görev günü, L-280; "Çıkış yaptı" önceki misafir çıkmış sayılır), önceki konaklama yoksa 14 gün (`ARRIVAL_LOOKBACK_DAYS`); önceki konaklamaya bağlı görev de bu sınıra uyar (yapılmış görev tarih değişince taşınmaz). Gerçek durum aşamayı belirler: giriş günü geldiyse CHECKED_OUT = çıkış sonrası (konaklayanlarda yok, fatura takibi başlar, "Geçmiş"te), CHECKED_IN = konaklama. Fatura tablosu okunamadıysa fatura "—" (UNKNOWN), bekliyor sayılmaz. Saat okuması işletme değişiminde askıda kalmaz (`loadingFor`). başka bir etkin konaklamaya bağlı görev aday değildir (satış rolü iptal/tarih değiştirince görev yazılamaz, eski tarihte kalır); iptal/bilinmeyen rezervasyonun görevi yalnız DONE ise sayılır. Kayıt yok ≠ yapıldı; takip başlangıcından önce çıkmış
+konaklama "Takip öncesi" (PR 1'de başlangıç = bugün; PR 2'de ayar). Saat `property_guest_settings`'ten
+(yalnız iki sütun), yoksa 14:00/12:00 "varsayılan" etiketiyle; "şimdi" yalnız `nowParts(tarih, saatDilimi)`.
+Filtre tercihi cihazda, kullanıcı kimliğiyle (görünüm tercihi, iş verisi değil); görünüm masaüstü/telefon ayrı (`view`/`viewPhone`, telefonda varsayılan kart). Telefonda arama + tek "Filtre" paneli, etkin filtre × ile kalkan etiket; kart başlığı villa, altında misafir; durum hapı "Bugün giriş/çıkış", "Konaklıyor", "Yaklaşan · N gün". Yüzen ＋ bu sekmede telefonda gizli (kart durumlarını örtüyordu; ekleme üst çubukta). app.js yükleyicisi ≤ 2 KB ve tek bağ `renderBookingOpsTab` (`booking_ops_ui_tests` A5–A7); PR 2/3 kodu ayrı tembel modüle, verisi sekme açılınca okunur. Plan ve 15:00 varsayılanı: `docs/REZERVASYON_TAKIBI_PLAN.md`. Staff görmez (rezervasyon
+RLS'i `can_read_sales`). Ağı `booking_ops_tracking_tests`, `booking_ops_ui_tests`,
+`scripts/booking_ops_browser_test.js`. PR 2: phase145 (ev hazır, değerlendirme talebi/puanı, özel istek,
+not, işlem geçmişi); PR 3: uyarılar, özet çubuğu, ilerleme.
+
 **Toplu aktarım özeti (`isBulkSummaryBooking`, "TOPLU AKTARIM — Ocak 2026") toplam
 metriklere girer, kayıt ve gün başı metriklere girmez (L-103).** Ciro, gece,
 ADR, doluluk doğrudur; rezervasyon adedi, takvimdeki gün, boş gece tespiti
