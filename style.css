@@ -5743,6 +5743,69 @@ button.pricing-day.is-booked:hover { background: var(--fox-info-bg); border-colo
 .rt-panel__foot .lex-btn--inline { margin-top: 0; }
 .rt-panel__foot .lex-btn--inline:last-child { margin-left: auto; }
 
+/* PR 2: tek dokunus durum dugmeleri. Durum etiketiyle ayni gorunum; dokunulabilir
+   oldugu kenar cizgisi ve imlecle anlasilir, 40 px'ten kucuk hedef olmaz (telefon). */
+.rt-act { font: inherit; font-size: 13px; cursor: pointer; border: 1px solid var(--lx-line); min-height: 32px; }
+.rt-act.rt-st--muted { padding-left: 8px; color: var(--lx-text-2); border-style: dashed; }
+.rt-act:hover { border-color: var(--lx-text-2); }
+.rt-act:focus-visible, .rt-seg__btn:focus-visible, .rt-check:focus-visible { outline: 2px solid var(--lx-text); outline-offset: 2px; }
+.rt-act[disabled], .rt-seg__btn[disabled], .rt-check[disabled] { cursor: progress; opacity: .6; }
+.rt-table tr.is-open td { border-bottom-color: transparent; }
+.rt-detail-row td { padding: 0 0 12px; }
+
+.rt-flash { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; font-size: 14px; border: 1px solid var(--lx-line); }
+.rt-flash__text { flex: 1 1 220px; min-width: 0; }
+.rt-flash .lex-btn--inline { margin-top: 0; }
+.rt-flash--ok { background: var(--lx-keep-bg); color: var(--lx-keep-fg); }
+.rt-flash--conflict { background: var(--lx-wait-bg); color: var(--lx-wait-fg); }
+.rt-flash--error { background: var(--lx-down-bg); color: var(--lx-down-fg); }
+.rt-flash__close { min-width: 32px; }
+
+.rt-detail { border: 1px solid var(--lx-line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 12px; background: var(--lx-bg); }
+.rt-card .rt-detail { margin-top: 8px; padding: 8px 0 0; border: 0; border-top: 1px solid var(--lx-line); border-radius: 0; }
+.rt-detail__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.rt-detail__head .lex-btn--inline { margin-top: 0; }
+.rt-detail__hint, .rt-detail__fine { margin: 0; font-size: 12px; line-height: 1.4; color: var(--lx-text-2); }
+.rt-detail__head .rt-detail__hint { flex: 1 1 260px; } /* yalniz yatay satirda; sutun duzeninde 260px yukseklik olurdu */
+.rt-detail__sec { display: flex; flex-direction: column; gap: 6px; }
+.rt-detail__title { margin: 0; font-size: 14px; font-weight: 500; color: var(--lx-text); }
+.rt-detail__empty { margin: 0; font-size: 13px; color: var(--lx-text-2); }
+.rt-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.rt-list__item { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rt-list__body { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
+.rt-list__text { font-size: 14px; color: var(--lx-text); overflow-wrap: anywhere; }
+.rt-list__item.is-done .rt-list__text { color: var(--lx-text-2); text-decoration: line-through; }
+.rt-list__meta { font-size: 12px; color: var(--lx-text-2); }
+.rt-list__item.is-late .rt-list__meta { color: var(--lx-down-fg); }
+.rt-list__item .lex-btn--inline { margin-top: 0; flex: 0 0 auto; }
+.rt-check { flex: 0 0 auto; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--lx-text-2); border-radius: 6px; background: transparent; color: var(--lx-keep-fg); font: inherit; font-size: 15px; cursor: pointer; }
+.rt-check[aria-pressed="true"] { background: var(--lx-keep-bg); border-color: var(--lx-keep-fg); }
+.rt-check--static { cursor: default; }
+.rt-pill { flex: 0 0 auto; font-size: 12px; padding: 1px 8px; border-radius: 999px; }
+.rt-pill--open { background: var(--lx-wait-bg); color: var(--lx-wait-fg); }
+.rt-pill--done { background: var(--lx-keep-bg); color: var(--lx-keep-fg); }
+.rt-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.rt-form .rt-field--grow { flex: 1 1 220px; }
+.rt-form .lex-btn { flex: 0 0 auto; }
+.rt-form .lex-btn--inline { margin-top: 0; }
+.rt-textarea { min-height: 56px; resize: vertical; }
+.rt-seg { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.rt-seg__btn { min-height: 36px; min-width: 64px; padding: 0 12px; border: 1px solid var(--lx-line); border-radius: 8px; background: transparent; color: var(--lx-text); font: inherit; font-size: 14px; cursor: pointer; }
+span.rt-seg__btn { display: inline-flex; align-items: center; cursor: default; color: var(--lx-text-2); }
+.rt-seg__btn--good[aria-pressed="true"], .rt-seg__btn--good[aria-current="true"] { background: var(--lx-keep-bg); color: var(--lx-keep-fg); border-color: var(--lx-keep-fg); }
+.rt-seg__btn--ok[aria-pressed="true"], .rt-seg__btn--ok[aria-current="true"] { background: var(--lx-wait-bg); color: var(--lx-wait-fg); border-color: var(--lx-wait-fg); }
+.rt-seg__btn--bad[aria-pressed="true"], .rt-seg__btn--bad[aria-current="true"] { background: var(--lx-down-bg); color: var(--lx-down-fg); border-color: var(--lx-down-fg); }
+.rt-history__toggle { background: none; border: 0; padding: 4px 0; font: inherit; font-size: 14px; text-align: left; }
+.rt-history__toggle::before { content: '▸ '; }
+.rt-history__toggle[aria-expanded="true"]::before { content: '▾ '; }
+.rt-history { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; }
+.rt-history li { display: grid; grid-template-columns: 96px 1fr auto; gap: 8px; font-size: 13px; line-height: 1.35; }
+.rt-history__when, .rt-history__who { color: var(--lx-text-2); }
+.rt-card__extra { margin: 4px 0 0; font-size: 12px; color: var(--lx-text-2); }
+.rt-card__extra.is-late { color: var(--lx-down-fg); }
+.rt-settings { border-top: 1px solid var(--lx-line); padding-top: 8px; }
+.rt-settings__body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+
 @media (max-width: 640px) {
   .rt-root { gap: 8px; }
   .rt-view .lex-tab, .rt-quick .lex-tab { min-height: 40px; }
@@ -5752,4 +5815,14 @@ button.pricing-day.is-booked:hover { background: var(--fox-info-bg); border-colo
   .rt-panel .rt-input { min-height: 40px; }
   /* Yuzen + kayarken kartin sag sutununu (durumlar) ortuyordu; ayni ekleme ust cubuktaki + dugmesinde. */
   body:has(#tab-tracking.active) .mobile-quick-booking { display: none !important; }
+  /* Plan: bu ekranda dokunma hedefi en az 40 px (kullanici kabul turu 25.12.2026). */
+  .rt-act, .rt-detail .lex-btn { min-height: 40px; }
+  .rt-act { padding: 0 8px; }
+  .rt-card__grid { gap: 6px 8px; }
+  .rt-check { width: 40px; height: 40px; }
+  .rt-seg__btn { min-height: 40px; flex: 1 1 0; }
+  .rt-seg { display: flex; }
+  .rt-form .rt-field, .rt-form .lex-btn { flex: 1 1 100%; }
+  .rt-form .lex-btn { min-height: 40px; }
+  .rt-history li { grid-template-columns: 1fr; gap: 0; padding-bottom: 4px; border-bottom: 1px solid var(--lx-line); }
 }

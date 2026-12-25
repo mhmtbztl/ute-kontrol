@@ -329,5 +329,73 @@ console.log('\n== K. Salt okunur: girdi değişmez ==');
   check(JSON.stringify([bookings, tasks]) === before, 'K1. Rezervasyon ve temizlik kayıtları değiştirilmez');
 }
 
+console.log('\n== L. PR 2: ev hazır, yorum talebi, değerlendirme (phase145) ==');
+{
+  const OPS = (status) => ({ status: status || {}, requests: {}, notes: {} });
+  const bks = [bk('yarin', 'zirve', '2026-12-29', '2026-12-31'), bk('uzak', 'seyir', '2027-01-10', '2027-01-12'),
+    bk('kal', 'dogus', '2026-12-26', '2026-12-30'), bk('gec', 'seyir', '2026-12-20', '2026-12-24')];
+  let rows = build(bks, [], { trackingStart: '2026-12-01' });
+  check(rows.every(r => r.ready === 'UNKNOWN' && r.reviewRequest === 'UNKNOWN') && rows.every(r => !r.pending.includes('ready')),
+    'L1. Takip verisi okunamadıysa (göç yok) ev hazır/yorum "bilinmiyor"; bekleyen sayılmaz');
+  rows = build(bks, [], { trackingStart: '2026-12-01', ops: OPS() });
+  check(byId(rows, 'yarin').ready === 'PENDING' && byId(rows, 'yarin').pending.includes('ready'), 'L2. Kayıt yok, giriş yarın: ev hazır "Bekliyor" (kayıt yok = hazır değil)');
+  check(byId(rows, 'uzak').ready === 'NOT_YET', 'L3. Giriş uzaksa "zamanı gelmedi"');
+  const devir = build([bk('once', 'zirve', '2026-12-25', '2026-12-28'), bk('bugun', 'zirve', '2026-12-28', '2026-12-30')], [], { trackingStart: '2026-12-01', ops: OPS(),
+    accessTimes: { 'p-zirve': { checkIn: '15:00', checkOut: '11:00' } } }); // simdi 10:00, onceki misafir henuz cikmadi
+  check(byId(devir, 'bugun').ready === 'PENDING' && byId(devir, 'bugun').cleaning === 'NOT_YET' && E.priorityGroup(byId(devir, 'bugun'), NOW.date) === 1,
+    'L3b. Aynı gün devir, önceki misafir çıkmadan: ev hazır "Bekliyor" (en acil), temizlik "zamanı gelmedi"', [byId(devir, 'bugun').ready, byId(devir, 'bugun').cleaning]);
+  check(byId(rows, 'kal').ready === 'NONE' && !byId(rows, 'kal').pending.includes('ready'), 'L4. Misafir girdikten sonra kayıt yoksa "—" (geriye dönük bekleyen değil)');
+  check(byId(rows, 'gec').reviewRequest === 'PENDING' && byId(rows, 'gec').pending.includes('review') && byId(rows, 'kal').reviewRequest === 'NOT_YET',
+    'L5. Yorum talebi çıkıştan sonra bekler; konaklama sürerken bekleyen değil');
+  rows = build(bks, [], { trackingStart: '2026-12-01', ops: OPS({ yarin: { ready_state: 'READY', version: 1 }, gec: { review_state: 'REQUESTED', guest_rating: 'BAD', guest_rating_note: 'Gürültü', version: 2 } }) });
+  check(byId(rows, 'yarin').ready === 'DONE' && byId(rows, 'gec').reviewRequest === 'DONE' && byId(rows, 'gec').guestRating === 'BAD' && byId(rows, 'gec').guestRatingNote === 'Gürültü',
+    'L6. Kayıtlı değerler: Hazır, İstendi, Kötü + not');
+  rows = build(bks, [], { trackingStart: '2026-12-01', ops: OPS({ yarin: { ready_state: 'NOT_READY', version: 3 } }) });
+  check(byId(rows, 'yarin').ready === 'NOT_READY' && byId(rows, 'yarin').pending.includes('ready'), 'L7. Açıkça "hazır değil" işaretlenen ev öyle görünür ve bekleyen sayılır');
+  rows = build(bks, [], { trackingStart: '2026-12-25', ops: OPS() });
+  check(byId(rows, 'gec').ready === 'UNTRACKED' && byId(rows, 'gec').reviewRequest === 'UNTRACKED' && byId(rows, 'gec').pending.length === 0,
+    'L8. Takip başlangıcından önce çıkış yapmış konaklama tamamlandı/gecikmiş görünmez');
+  check(E.sortRows(build([bk('yarin', 'zirve', '2026-12-28', '2026-12-31')], [], { ops: OPS({ yarin: { ready_state: 'READY' } }) }), 'priority', NOW.date)
+    .map(r => E.priorityGroup(r, NOW.date))[0] === 3, 'L9. Bugün giriş ve ev hazırsa en acil grupta değil (grup 3)');
+}
+
+console.log('\n== M. Özel istek son zamanı (onaylı kural) ==');
+{
+  const giris = '2026-12-30';
+  const r1 = { id: 'r1', state: 'OPEN', created_at: '2026-12-20T09:00:00Z', due_at: null };
+  const r2 = { id: 'r2', state: 'OPEN', created_at: '2026-12-30T14:00:00Z', due_at: null };  // 17:00 TR, giristen sonra
+  const r3 = { id: 'r3', state: 'OPEN', created_at: '2026-12-20T09:00:00Z', due_at: '2026-12-29T09:00:00Z' }; // 12:00 TR
+  const r4 = { id: 'r4', state: 'CANCELLED', created_at: '2026-12-20T09:00:00Z' };
+  const r5 = { id: 'r5', state: 'DONE', created_at: '2026-12-20T09:00:00Z' };
+  const due1 = E.requestDue(r1, giris, '15:00');
+  check(due1 && due1.date === giris && due1.time === '15:00', 'M1. Girişten önce eklenen, son zamansız istek giriş saatinde beklenir', due1);
+  check(E.requestDue(r2, giris, '15:00') === null, 'M2. Konaklama başladıktan sonra eklenen istek kendiliğinden gecikmiş sayılmaz (son zaman yok)');
+  const due3 = E.requestDue(r3, giris, '15:00');
+  check(due3 && due3.date === '2026-12-29' && due3.time === '12:00', 'M3. Verilen son zaman İstanbul saatine çevrilir', due3);
+  const s = E.requestSummary([r1, r2, r3, r4, r5], giris, '15:00', { date: '2026-12-30', time: '16:00' });
+  check(s.total === 4 && s.done === 1 && s.overdue === 2 && !s.items.find(x => x.id === 'r2').overdue, 'M4. "1/4 tamamlandı", 2 gecikti; iptal sayılmaz; sonradan eklenen gecikmez', s);
+  const s2 = E.requestSummary([r1], giris, '15:00', { date: '2026-12-30', time: '14:59' });
+  check(s2.overdue === 0, 'M5. Son zaman gelmeden gecikme yok');
+  const rows = build([bk('a', 'zirve', '2026-12-26', '2026-12-30')], [], { trackingStart: '2026-12-01', ops: { status: {}, requests: { a: [{ id: 'q', state: 'OPEN', created_at: '2026-12-20T09:00:00Z' }] }, notes: { a: [{ id: 'n', state: 'OPEN', body: 'x' }] } } });
+  const row = rows[0];
+  check(row.requests.overdue === 1 && row.pending.includes('requests') && row.notes.open === 1, 'M6. Geciken istek bekleyen işlerde; açık not sayılır', row.pending);
+  check(E.filterRows(rows, { requests: 'overdue' }, NOW.date).length === 1 && E.filterRows(rows, { notes: 'open' }, NOW.date).length === 1 && E.filterRows(rows, { ready: 'done' }, NOW.date).length === 0,
+    'M7. Ayrıntılı filtre: geciken istek, açık not, ev hazır');
+}
+
+console.log('\n== N. Giriş/çıkış saati kaynağı (15:00 kök nedeni) ==');
+{
+  const b = [bk('a', 'zirve', '2027-01-05', '2027-01-07'), bk('b', 'seyir', '2027-01-05', '2027-01-07'), bk('c', 'dogus', '2027-01-05', '2027-01-07')];
+  const rows = build(b, [], { accessTimes: {
+    'p-zirve': { checkIn: '15:00', checkOut: '11:00', confirmKnown: true, confirmedAt: null },
+    'p-seyir': { checkIn: '15:00', checkOut: '11:00', confirmKnown: true, confirmedAt: '2026-12-25T10:00:00Z' }
+  }, defaultTimes: { checkIn: '16:00', checkOut: '10:00' } });
+  check(byId(rows, 'a').timeSource.checkIn === 'unconfirmed' && byId(rows, 'a').checkInTime === '15:00', 'N1. Onaysız 15:00 "doğrulanmamış" etiketlenir; saat DEĞİŞTİRİLMEZ', byId(rows, 'a').timeSource);
+  check(byId(rows, 'b').timeSource.checkIn === 'property', 'N2. Onaylanmış 15:00 mülk saatidir');
+  check(byId(rows, 'c').checkInTime === '16:00' && byId(rows, 'c').timeSource.checkIn === 'tenant', 'N3. Mülkte saat yoksa işletme varsayılanı, öyle etiketlenir');
+  const eski = build([b[0]], [], { accessTimes: { 'p-zirve': { checkIn: '15:00', checkOut: '11:00' } } });
+  check(eski[0].timeSource.checkIn === 'property', 'N4. Onay bilgisi okunamıyorsa (göç yok) saat olduğu gibi gösterilir; uydurma etiket yok');
+}
+
 console.log(`\nbooking_ops_tracking_tests: ${pass} geçti, ${fail} kaldı`);
 if (fail) process.exit(1);
