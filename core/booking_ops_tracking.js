@@ -34,6 +34,9 @@
   // Giris oncesi temizlik bu kadar gun kala "bekliyor" olur; daha uzak giris
   // icin "zamani gelmedi" (gecikmis ya da bekleyen gibi gosterilmez).
   const CLEANING_LEAD_DAYS = 2;
+  // Onceki konaklama yoksa giris hazirligi icin geriye bakilan en uzun sure (gun).
+  // Daha eski "yapildi" kaydi bugunku girisin hazirligi sayilmaz.
+  const ARRIVAL_LOOKBACK_DAYS = 14;
 
   const QUICK_FILTERS = Object.freeze([
     { key: 'all', label: 'Tümü' },
@@ -61,6 +64,10 @@
   function dayNum(iso) {
     const t = Date.parse(String(iso || '').slice(0, 10) + 'T00:00:00Z');
     return isFinite(t) ? Math.round(t / DAY) : null;
+  }
+  function addDays(iso, n) {
+    const t = dayNum(iso);
+    return t == null ? null : new Date((t + n) * DAY).toISOString().slice(0, 10);
   }
   function daysBetween(a, b) {
     const x = dayNum(a), y = dayNum(b);
@@ -178,13 +185,15 @@
       const checkOutTime = outTime || DEFAULT_TIMES.checkOut;
 
       // Giris oncesi temizlik: onceki cikistan bu girise kadar, yapilmadi (SKIPPED) haric en yenisi.
-      //  - onceki konaklamaya bagli gorev her zaman aday (erken cikista gun one alinir, L-280);
+      //  - alt sinir: onceki cikis (erken cikista one alinmis bagli gorev gunu, L-280);
+      //    onceki konaklama yoksa ARRIVAL_LOOKBACK_DAYS. Onceki konaklamaya bagli gorev de
+      //    bu sinira uyar: tarih degisince yapilmis gorev tasinmaz, eski tarihte kalir;
       //  - baska bir etkin konaklamaya bagli gorev aday DEGIL: gorev yazilamadiysa
       //    (satis rolu) eski tarihte kalmis olabilir;
       //  - iptal / bilinmeyen rezervasyona bagli gorev yalniz gercekten yapildiysa sayilir.
       const prevEarly = prev && isCheckedOut(prev);
       const prevLinked = prev ? (o.cleaningTasks || []).find(t => t && t.bookingId === prev.id && t.status !== 'SKIPPED') : null;
-      let lower = prev ? prev.checkOut : null;
+      let lower = prev ? prev.checkOut : addDays(b.checkIn, -ARRIVAL_LOOKBACK_DAYS);
       if (prevEarly && prevLinked && prevLinked.date < lower && prevLinked.date >= prev.checkIn) lower = prevLinked.date;
       const candidates = [];
       const seen = new Set();
@@ -195,8 +204,8 @@
         if (t.date > b.checkIn) return;
         if (t.bookingId && t.bookingId === b.id) return;
         if (t.status === 'SKIPPED') return;
-        if (t.bookingId && prev && t.bookingId === prev.id) { candidates.push(t); return; }
         if (lower && t.date < lower) return;
+        if (t.bookingId && prev && t.bookingId === prev.id) { candidates.push(t); return; }
         if (t.bookingId) {
           if (activeIds.has(String(t.bookingId))) return;
           if (t.status !== 'DONE') return;
@@ -209,7 +218,15 @@
 
       const arrived = reached(b.checkIn, checkInTime, now);
       const left = reached(b.checkOut, checkOutTime, now);
-      const stage = !arrived ? 'PRE' : (!left ? 'STAY' : 'POST');
+      // Gercek durum planlanan saatten once gelir: "Cikis yapti" (erken cikis) ve
+      // "Giris yapti" isaretleri, giris gunu geldiyse asamayi belirler.
+      const st = String(b.status || '').toUpperCase();
+      const started = now.date >= b.checkIn;
+      let stage;
+      if (st === 'CHECKED_OUT' && started) stage = 'POST';
+      else if (st === 'CHECKED_IN' && started && !left) stage = 'STAY';
+      else stage = !arrived ? 'PRE' : (!left ? 'STAY' : 'POST');
+      const leftEarly = st === 'CHECKED_OUT' && started && now.date < b.checkOut;
       const tracked = b.checkOut >= trackingStart;
 
       // Temizlik (giris oncesi): giris olduktan sonra bekleyen sayilmaz.
@@ -230,6 +247,8 @@
       let invoice;
       if (inv && inv.status === 'ISSUED') invoice = 'DONE';
       else if (!tracked) invoice = 'UNTRACKED';
+      // Fatura tablosu okunamadiysa "kesilmedi" denmez: bilinmiyor.
+      else if (o.invoiceKnown === false) invoice = 'UNKNOWN';
       else if (stage !== 'POST') invoice = 'NOT_YET';
       else invoice = 'PENDING';
 
@@ -264,6 +283,7 @@
         tracked,
         arrivalToday: b.checkIn === now.date,
         departureToday: b.checkOut === now.date,
+        leftEarly,
         turnoverToday,
         cleaning,
         cleaningTask: arrivalTask,
@@ -287,9 +307,9 @@
       case 'arrivals': return row.checkIn === today;
       case 'departures': return row.checkOut === today;
       // Konaklayan: geceleri suren misafir (bugun giren/cikan ayri filtrede).
-      case 'staying': return row.checkIn < today && row.checkOut > today;
+      case 'staying': return row.checkIn < today && row.checkOut > today && row.stage !== 'POST';
       case 'upcoming': return row.checkIn > today;
-      case 'past': return row.checkOut < today;
+      case 'past': return row.checkOut < today || !!row.leftEarly;
       case 'pending': return row.tracked && row.pending.length > 0;
       default: return true;
     }
@@ -331,7 +351,7 @@
     if (row.turnoverToday) return 2;
     if (row.arrivalToday) return 3;
     if (row.departureToday) return 4;
-    if (row.checkIn < today && row.checkOut > today) return 5;
+    if (row.checkIn < today && row.checkOut > today && row.stage !== 'POST') return 5;
     if (row.checkIn > today) return 6;
     if (row.tracked && row.pending.length) return 7;
     return 8;
@@ -357,7 +377,7 @@
   }
 
   return {
-    DEFAULT_TIMES, DEFAULT_TIMEZONE, CLEANING_LEAD_DAYS, QUICK_FILTERS, SORTS, STAGE_LABELS,
+    DEFAULT_TIMES, DEFAULT_TIMEZONE, CLEANING_LEAD_DAYS, ARRIVAL_LOOKBACK_DAYS, QUICK_FILTERS, SORTS, STAGE_LABELS,
     normalizeTime, nowParts, reached, fold, cleaningState,
     buildRows, filterRows, quickCounts, priorityGroup, sortRows, matchesQuick
   };

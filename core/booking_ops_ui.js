@@ -46,6 +46,7 @@
     DONE: ['done', 'Kesildi'],
     PENDING: ['pending', 'Bekliyor'],
     NOT_YET: ['muted', 'Çıkışta'],
+    UNKNOWN: ['muted', BOS],
     UNTRACKED: ['muted', BOS]
   };
   const LATER = { UNKNOWN: ['muted', BOS], UNTRACKED: ['muted', BOS] };
@@ -91,7 +92,8 @@
     ]);
   }
   const cleaningStatus = r => status(CLEANING, r.cleaning, CLEANING_TITLE[r.cleaning]);
-  const invoiceStatus = r => status(INVOICE, r.invoice, r.invoice === 'NOT_YET' ? 'Fatura takibi çıkıştan sonra başlar.' : null);
+  const INVOICE_TITLE = { NOT_YET: 'Fatura takibi çıkıştan sonra başlar.', UNKNOWN: 'Fatura durumu okunamadı; kesilmedi anlamına gelmez.' };
+  const invoiceStatus = r => status(INVOICE, r.invoice, INVOICE_TITLE[r.invoice] || null);
   const laterStatus = key => status(LATER, key, key === 'UNKNOWN' ? LATER_TITLE : null);
 
   function dayDiff(a, b) {
@@ -422,12 +424,14 @@
    */
   function mountApp(rootEl, deps) {
     const d = deps || {};
-    let access = { tenantId: null, byProperty: undefined, loading: false };
+    // loadingFor: saati okunan isletme. Baska isletmeye gecilince onceki sorgu yenisini
+    // engellemez; gec gelen eski cevap yeni isletmenin saatlerinin yerine yazilmaz.
+    let access = { tenantId: null, byProperty: undefined, loadingFor: null };
     const storageKey = () => 'LEXBNB_BOOKING_OPS_FILTERS_' + String((d.userId && d.userId()) || 'anon');
     const ls = () => (typeof localStorage !== 'undefined' ? localStorage : null);
 
     async function loadTimes(tenantId) {
-      access = { tenantId, byProperty: undefined, loading: true };
+      access = { tenantId: access.tenantId, byProperty: access.byProperty, loadingFor: tenantId };
       let byProperty = null;
       try {
         const db = d.db && d.db();
@@ -441,15 +445,19 @@
       } catch (_) {
         byProperty = null;
       }
-      if ((d.tenantId && d.tenantId()) !== tenantId) return;
-      access = { tenantId, byProperty, loading: false };
+      if ((d.tenantId && d.tenantId()) !== tenantId) {
+        if (access.loadingFor === tenantId) access = Object.assign({}, access, { loadingFor: null });
+        if (!d.isActive || d.isActive()) ui.render();
+        return;
+      }
+      access = { tenantId, byProperty, loadingFor: null };
       if (!d.isActive || d.isActive()) ui.render();
     }
 
     function getData() {
       const app = (d.appData && d.appData()) || {};
       const tenantId = d.tenantId && d.tenantId();
-      if (tenantId && access.tenantId !== tenantId && !access.loading) loadTimes(tenantId);
+      if (tenantId && access.tenantId !== tenantId && access.loadingFor !== tenantId) loadTimes(tenantId);
       const ops = d.ops && d.ops();
       const tasks = ops && typeof ops.attachExecutions === 'function'
         ? ops.attachExecutions(app.cleaningTasks || [], app.cleaningExecutions || []) : (app.cleaningTasks || []);
@@ -459,13 +467,14 @@
       const rows = T.buildRows({
         bookings: app.bookings || [], cleaningTasks: tasks, invoiceRows: app.bookingInvoiceStatus || [],
         properties, accessTimes: byProperty || {}, now, trackingStart: null,
+        invoiceKnown: app.bookingInvoiceSchemaReady !== false,
         isBulkSummary: d.isBulkSummary, channelName: d.channelName
       });
       const channels = new Map();
       rows.forEach(r => { const k = String(r.channel || '').toUpperCase(); if (k && !channels.has(k)) channels.set(k, { code: r.channel, name: r.channelName }); });
       const notices = [];
       if (byProperty === null) notices.push('Giriş/çıkış saatleri okunamadı; varsayılan 14:00 / 12:00 gösteriliyor.');
-      if (app.bookingInvoiceSchemaReady === false) notices.push('Fatura durumu okunamadı.');
+      if (app.bookingInvoiceSchemaReady === false) notices.push('Fatura durumu okunamadı; fatura sütunu "—" gösteriyor (kesilmedi anlamına gelmez).');
       return {
         rows, today: now.date, properties,
         channels: Array.from(channels.values()).sort((a, b) => String(a.name).localeCompare(String(b.name), 'tr')),
@@ -483,7 +492,7 @@
         save: obj => { try { if (ls()) ls().setItem(storageKey(), JSON.stringify(obj)); } catch (_) { /* gizli pencere */ } }
       }
     });
-    return { el: rootEl, render: ui.render, destroy: ui.destroy, state: ui.state };
+    return { el: rootEl, render: ui.render, destroy: ui.destroy, state: ui.state, _access: () => Object.assign({}, access) };
   }
 
   return { mount, mountApp, fmtDate, CLEANING, INVOICE };

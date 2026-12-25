@@ -145,36 +145,36 @@ console.log('\n== D. Telefon: kart ==');
   check(root.byTag('table').length === 1, 'D6. Kullanıcı panelden liste görünümüne geçebilir');
 }
 
-console.log('\n== F. Telefon: filtre alanı, durum etiketi ==');
+console.log('\n== P. Telefon: filtre alanı, durum etiketi ==');
 {
   let saved = null;
   const root = new Node('div');
   UI.mount(root, { getData: data, isPhone: () => true, storage: { load: () => null, save: o => { saved = o; } } }).render();
   check(root.querySelector('[data-rt-field="propertyId"]') === null && root.querySelector('[data-rt-field="sort"]') === null
     && root.querySelector('[data-rt-panel]') && root.querySelector('[data-rt-quick="all"]'),
-    'F1. Telefonda hızlı filtreler ve tek "Filtre" düğmesi; villa/kanal/sıralama kapalı panelde');
+    'P1. Telefonda hızlı filtreler ve tek "Filtre" düğmesi; villa/kanal/sıralama kapalı panelde');
   const btn = root.querySelector('[data-rt-panel]');
-  check(btn.getAttribute('aria-expanded') === 'false', 'F2. Filtre düğmesi kapalı olduğunu bildirir');
+  check(btn.getAttribute('aria-expanded') === 'false', 'P2. Filtre düğmesi kapalı olduğunu bildirir');
   fire(root, btn, 'click');
   const villaSel = root.querySelector('[data-rt-field="propertyId"]');
   check(villaSel && root.querySelector('[data-rt-field="channel"]') && root.querySelector('[data-rt-field="from"]') && root.querySelector('[data-rt-field="sort"]')
-    && root.querySelector('[data-rt-panel]').getAttribute('aria-expanded') === 'true', 'F3. Panel: villa, kanal, tarih, sıralama tek yerde');
+    && root.querySelector('[data-rt-panel]').getAttribute('aria-expanded') === 'true', 'P3. Panel: villa, kanal, tarih, sıralama tek yerde');
   villaSel.value = 'p-seyir';
   fire(root, villaSel, 'change');
   const chip = root.querySelector('[data-rt-unset="propertyId"]');
   check(chip && chip.textContent.startsWith('Villa Seyir') && root.byClass('rt-filter-btn__count')[0].textContent === '1',
-    'F4. Etkin filtre kompakt etiket ve düğmede sayı olarak görünür', chip && chip.textContent);
-  check(root.byClass('rt-card').length === 2, 'F5. Filtre uygulanır');
+    'P4. Etkin filtre kompakt etiket ve düğmede sayı olarak görünür', chip && chip.textContent);
+  check(root.byClass('rt-card').length === 2, 'P5. Filtre uygulanır');
   fire(root, root.querySelector('[data-rt-unset="propertyId"]'), 'click');
   check(root.querySelector('[data-rt-unset="propertyId"]') === null && root.byClass('rt-card').length === 3 && saved.propertyId === '',
-    'F6. Etiketten tek dokunuşla filtre kaldırılır');
+    'P6. Etiketten tek dokunuşla filtre kaldırılır');
   const r2 = new Node('div');
   UI.mount(r2, { getData: data, isPhone: () => true, storage: { load: () => ({ view: 'list' }), save: () => {} } }).render();
-  check(r2.byClass('rt-card').length === 3, 'F7. Masaüstünde seçilen liste görünümü telefonda kartı bozmaz (ayrı tercih)');
+  check(r2.byClass('rt-card').length === 3, 'P7. Masaüstünde seçilen liste görünümü telefonda kartı bozmaz (ayrı tercih)');
   const tags = id => root.querySelector('[data-rt-row="' + id + '"]').byClass('rt-stage')[0];
-  check(tags('a').textContent === 'Bugün giriş' && tags('a').classList.contains('rt-stage--arrive'), 'F8. Bugün giriş: metin + renk', tags('a').textContent);
-  check(tags('c').textContent === 'Bugün çıkış' && tags('c').classList.contains('rt-stage--depart'), 'F9. Bugün çıkış: metin + renk', tags('c').textContent);
-  check(tags('b').textContent === 'Yaklaşan · 8 gün' && tags('b').classList.contains('rt-stage--soon'), 'F10. Yaklaşan: kaç gün kaldığı yazar', tags('b').textContent);
+  check(tags('a').textContent === 'Bugün giriş' && tags('a').classList.contains('rt-stage--arrive'), 'P8. Bugün giriş: metin + renk', tags('a').textContent);
+  check(tags('c').textContent === 'Bugün çıkış' && tags('c').classList.contains('rt-stage--depart'), 'P9. Bugün çıkış: metin + renk', tags('c').textContent);
+  check(tags('b').textContent === 'Yaklaşan · 8 gün' && tags('b').classList.contains('rt-stage--soon'), 'P10. Yaklaşan: kaç gün kaldığı yazar', tags('b').textContent);
 }
 
 console.log('\n== E. Arama, ayrıntı, boş durum ==');
@@ -232,6 +232,52 @@ console.log('\n== F. Uygulamaya bağlantı (mountApp) ==');
     ops: () => null, isActive: () => true }).render();
   await new Promise(r => setTimeout(r, 0));
   check(root2.textContent.includes('Giriş/çıkış saatleri okunamadı'), 'F6. Okuma hatası sessiz geçmez, ekranda söylenir');
+
+  console.log('\n== G. İşletme değişimi, fatura okunamadı ==');
+  {
+    // T1'in saat sorgusu bitmeden T2'ye gecilir: T2 yuklemesi engellenmez, gec gelen T1 cevabi T2'ye yazilmaz.
+    let tenant = 'T1';
+    const bekleyen = {};
+    const sorgular = [];
+    const db = { from: () => ({ select: () => ({ eq: (k, v) => { sorgular.push(v); return new Promise(r => { bekleyen[v] = r; }); } }) }) };
+    const root3 = new Node('div');
+    const ui3 = UI.mountApp(root3, { appData: () => app, tenantId: () => tenant, userId: () => 'U3', db: () => db, ops: () => null, isActive: () => true });
+    ui3.render();
+    check(sorgular.join() === 'T1', 'G1. İlk işletmenin saatleri istenir', sorgular);
+    tenant = 'T2';
+    ui3.render();
+    check(sorgular.join() === 'T1,T2', 'G2. Önceki sorgu bitmeden işletme değişince yeni işletmenin saatleri yine istenir', sorgular);
+    bekleyen.T1({ data: [{ property_id: 'p-zirve', check_in_time: '09:00', check_out_time: '08:00' }], error: null });
+    await new Promise(r => setTimeout(r, 0));
+    check(!root3.textContent.includes('09:00'), 'G3. Geç gelen eski işletme cevabı yeni işletmenin ekranına yazılmaz');
+    bekleyen.T2({ data: [{ property_id: 'p-zirve', check_in_time: '17:00', check_out_time: '10:00' }], error: null });
+    await new Promise(r => setTimeout(r, 0));
+    check(root3.textContent.includes('17:00') && ui3._access().tenantId === 'T2', 'G4. Yeni işletmenin saatleri yüklenir', ui3._access());
+    tenant = 'T1';
+    ui3.render();
+    check(sorgular.join() === 'T1,T2,T1', 'G5. Eski işletmeye dönüşte saatler yeniden istenir (askıda kalmaz)', sorgular);
+
+    // Fatura tablosu okunamadi (phase131 yok): "Bekliyor" denmez.
+    const past = [{ id: 'z', propertyId: 'p-zirve', villa: 'zirve', guest: 'Ece', checkIn: '2026-12-20', checkOut: '2026-12-26', status: 'CONFIRMED', channel: 'BOOKING' }];
+    const rowsU = E.buildRows({ bookings: past, properties: PROPS, now: NOW, trackingStart: '2026-12-01', invoiceKnown: false });
+    const root4 = new Node('div');
+    UI.mount(root4, { getData: () => ({ rows: rowsU, today: NOW.date, properties: PROPS, channels: [], notice: 'Fatura durumu okunamadı; fatura sütunu "—" gösteriyor (kesilmedi anlamına gelmez).' }), isPhone: () => false }).render();
+    const faturaHucre = root4.byTag('tbody')[0].children[0].children[6];
+    check(faturaHucre.textContent === '—' && /okunamadı/.test(faturaHucre.byClass('rt-st')[0].getAttribute('title') || ''), 'G6. Okunamayan fatura "—" ve nedeni; "Bekliyor" yazmaz', faturaHucre.textContent);
+    // mountApp gercek bugunu kullanir: erken cikmis misafir (fatura takibi baslamis, takip icinde).
+    const bugun = E.nowParts(new Date(), E.DEFAULT_TIMEZONE).date;
+    const gun = n => new Date(Date.parse(bugun + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+    const erken = [{ id: 'y', propertyId: 'p-zirve', villa: 'zirve', guest: 'Ece', checkIn: gun(-2), checkOut: gun(2), status: 'CHECKED_OUT', channel: 'BOOKING' }];
+    const hucre = (ready) => {
+      const r5 = new Node('div');
+      UI.mountApp(r5, { appData: () => Object.assign({}, app, { bookings: erken, cleaningTasks: [], bookingInvoiceSchemaReady: ready }),
+        tenantId: () => 'T9', userId: () => 'U9', db: () => null, ops: () => null, isActive: () => true }).render();
+      return { root: r5, td: r5.byTag('tbody')[0].children[0].children[6].textContent };
+    };
+    const okunamadi = hucre(false); const okundu = hucre(true);
+    check(okunamadi.td === '—' && okunamadi.root.textContent.includes('kesilmedi anlamına gelmez') && /Bekliyor/.test(okundu.td),
+      'G7. Uygulama bağlantısı okunamayan faturayı bilinmiyor geçirir; okunabilen kesilmemiş fatura "Bekliyor"', [okunamadi.td, okundu.td]);
+  }
   console.log(`\nbooking_ops_ui_tests: ${pass} geçti, ${fail} kaldı`);
   if (fail) process.exit(1);
 })();

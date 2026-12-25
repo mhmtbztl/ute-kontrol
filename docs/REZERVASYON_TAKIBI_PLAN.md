@@ -36,6 +36,16 @@ Kullanıcı kabul turu (25.12.2026) sonrası PR 1'e eklenenler:
 | Aynı gün giriş + çıkış | Girenin hazırlığı = çıkanın temizliği; çıkanın kendi hazırlığı ve çıkış temizliği karışmaz | D21, D22 |
 | Personel onayı ile yönetici onayı ayrı mı? | "Onay bekliyor" = temizlikçi bitirdi, yönetici kontrolü yok (gider/borç henüz doğmadı); "Tamamlandı" = yönetici onayladı. Üzerine gelince açıklama | D5, D5b, B5 |
 
+### Son teknik kontroller (25.12.2026, PR 2 öncesi)
+
+| Kontrol | Sonuç | Ağ |
+|---|---|---|
+| Önceki rezervasyona bağlı görev alt sınırı atlıyordu | **Düzeltildi.** Tarih değişince yapılmış görev taşınmaz; eski tarihli görev yeni girişin hazırlığı sayılıyordu. Artık bağlı görev de pencereye uyar; erken çıkış korunur | D19, D23, D24 |
+| Önceki rezervasyon yokken çok eski temizlik | **Düzeltildi.** Geriye en fazla 14 gün bakılır (`ARRIVAL_LOOKBACK_DAYS`) | D25, D26 |
+| Erken çıkış (CHECKED_OUT) ve aşama | **Düzeltildi.** Aşama planlanan saatten değil gerçek durumdan: çıkış sonrası, "Konaklayanlar"da yok, öncelikte konaklayan değil, fatura takibi başlar, "Geçmiş"te görünür. "Giriş yaptı" saatten önce işaretlendiyse konaklama başlar | R1–R6 |
+| İşletme değişiminde saat sorgusu | **Düzeltildi.** Önceki işletmenin sorgusu bitmeden geçilince yeni işletmenin saatleri hiç yüklenmiyordu (yükleme bayrağı askıda kalıyordu). Geç gelen eski cevap yeni işletmeye yazılmaz | G1–G5 |
+| Fatura okunamadığında | **Düzeltildi.** "Bekliyor" yazıyordu; artık "—" ve "kesilmedi anlamına gelmez" notu, bekleyen sayılmaz | I1–I3, G6, G7 |
+
 ## 15:00 görünen giriş saati — kök neden ve çözüm planı (PR 2)
 
 **Kök neden.** `property_guest_settings.check_in_time` sütununun varsayılanı `'15:00'`, `check_out_time`

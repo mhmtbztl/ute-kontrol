@@ -180,6 +180,51 @@ console.log('\n== D. Giriş öncesi temizlik eşlemesi ==');
     'D21. Aynı gün devir: girenin hazırlığı = çıkanın temizliği', tb.cleaningTask && tb.cleaningTask.id);
   check(ta.cleaningTask.id === 't0' && ta.departureCleaningTask.id === 'ta' && tb.departureCleaningTask.id === 'tb',
     'D22. Aynı gün devir: çıkanın kendi giriş hazırlığı ve çıkış temizliği karışmaz');
+
+  // Onceki rezervasyonun tarihi degisti; yapilmis gorev tasinmaz (DONE gorevin tarihi degistirilmez).
+  const prevMoved = build([
+    bk('p', 'zirve', '2026-12-20', '2026-12-26'),
+    bk('n', 'zirve', '2026-12-28', '2026-12-30')
+  ], [task('tp', 'zirve', '2026-12-10', { bookingId: 'p', status: 'DONE' })], at1230);
+  check(byId(prevMoved, 'n').cleaning !== 'DONE', 'D23. Önceki rezervasyonun tarihi değişince eski tarihli yapılmış görevi yeni girişin hazırlığı sayılmaz', byId(prevMoved, 'n').cleaning);
+  const prevMovedMid = build([
+    bk('p', 'zirve', '2026-12-18', '2026-12-26'),
+    bk('n', 'zirve', '2026-12-28', '2026-12-30')
+  ], [task('tp', 'zirve', '2026-12-20', { bookingId: 'p', status: 'DONE' })], at1230);
+  check(byId(prevMovedMid, 'n').cleaning !== 'DONE', 'D24. Konaklama ortasında kalmış bağlı görev (erken çıkış yoksa) hazırlık sayılmaz', byId(prevMovedMid, 'n').cleaning);
+  // Onceki rezervasyon yok: cok eski temizlik bugunku girisin hazirligi degildir.
+  const ancient = build([bk('n', 'zirve', '2026-12-28', '2026-12-30')],
+    [task('t-eski', 'zirve', '2026-06-01', { status: 'DONE' })], at1230);
+  check(ancient[0].cleaning !== 'DONE', `D25. Önceki rezervasyon yoksa ${E.ARRIVAL_LOOKBACK_DAYS} günden eski temizlik hazırlık sayılmaz`, ancient[0].cleaning);
+  const recent = build([bk('n', 'zirve', '2026-12-28', '2026-12-30')],
+    [task('t-yeni', 'zirve', '2026-12-24', { status: 'DONE' })], at1230);
+  check(recent[0].cleaning === 'DONE', 'D26. Önceki rezervasyon yoksa yakın tarihli yapılmış temizlik sayılır', recent[0].cleaning);
+}
+
+console.log('\n== D2. Gerçek durum (CHECKED_IN / CHECKED_OUT) ==');
+{
+  // Erken cikis: planlanan cikis 30'u, misafir "Cikis yapti" 28'inde.
+  const early = build([bk('e', 'zirve', '2026-12-25', '2026-12-30', { status: 'CHECKED_OUT' })], [], { now: { date: '2026-12-28', time: '13:00' } });
+  const r = early[0];
+  check(r.stage === 'POST', 'R1. Erken çıkış: aşama "çıkış sonrası" (planlanan tarih tek belirleyici değil)', r.stage);
+  check(!E.matchesQuick(r, 'staying', '2026-12-28'), 'R2. Erken çıkan misafir "Konaklayanlar"da görünmez');
+  check(r.invoice === 'PENDING' && r.pending.includes('invoice'), 'R3. Erken çıkışta fatura takibi başlar', r.invoice);
+  check(E.priorityGroup(r, '2026-12-28') !== 5, 'R4. Erken çıkan misafir öncelikte "konaklayan" sayılmaz', E.priorityGroup(r, '2026-12-28'));
+  // Giris yapti isareti saatten once: konaklama basladi.
+  const inEarly = build([bk('i', 'zirve', '2026-12-28', '2026-12-30', { status: 'CHECKED_IN' })], [], { now: { date: '2026-12-28', time: '11:00' } });
+  check(inEarly[0].stage === 'STAY', 'R5. "Giriş yaptı" saatten önce işaretlendiyse konaklama başladı', inEarly[0].stage);
+  // Gelecekteki giris icin yanlis CHECKED_OUT isareti asamayi bozmaz.
+  const wrong = build([bk('w', 'zirve', '2027-01-05', '2027-01-07', { status: 'CHECKED_OUT' })], [], { now: { date: '2026-12-28', time: '11:00' } });
+  check(wrong[0].stage === 'PRE', 'R6. Giriş tarihi gelmemişse "çıkış yaptı" işareti aşamayı değiştirmez', wrong[0].stage);
+}
+
+console.log('\n== D3. Fatura okunamadı ==');
+{
+  const b = [bk('f', 'zirve', '2026-12-20', '2026-12-26')];
+  const unknown = build(b, [], { invoiceKnown: false, trackingStart: '2026-12-01' });
+  check(unknown[0].invoice === 'UNKNOWN' && !unknown[0].pending.includes('invoice'), 'I1. Fatura okunamadıysa "kesilmedi/bekliyor" sayılmaz', unknown[0].invoice);
+  check(E.filterRows(unknown, { invoice: 'pending' }, '2026-12-28').length === 0, 'I2. "Fatura bekliyor" filtresine okunamayan kayıt girmez');
+  check(build(b, [], { trackingStart: '2026-12-01' })[0].invoice === 'PENDING', 'I3. Okunabildiyse gerçek kesilmemiş fatura bekliyor');
 }
 
 console.log('\n== E. Fatura ==');
