@@ -548,10 +548,10 @@ yalnız takvim penceresidir). Göç gerekmedi. Ağı `g9_canli_tests` L-300a–n
 Temizlik mevcut iki imzalı akıştan, fatura phase131'den okunur; paralel durum alanı açılmaz. **Giriş öncesi
 temizlik ≠ rezervasyona bağlı görev:** bağlı görev o misafirin ÇIKIŞ temizliğidir (task_date = çıkış);
 evi bu misafire hazırlayan, aynı mülkte önceki çıkıştan bu girişe kadarki temizliktir. İmzalanmış temizlik
-zamanlamadan bağımsız "Onay bekliyor" gösterilir. Kayıt yok ≠ yapıldı; takip başlangıcından önce çıkmış
+zamanlamadan bağımsız "Onay bekliyor" gösterilir. Önceki konaklamaya bağlı görev her zaman adaydır (erken çıkışta gün öne alınır, L-280; "Çıkış yaptı" önceki misafir çıkmış sayılır); başka bir etkin konaklamaya bağlı görev aday değildir (satış rolü iptal/tarih değiştirince görev yazılamaz, eski tarihte kalır); iptal/bilinmeyen rezervasyonun görevi yalnız DONE ise sayılır. Kayıt yok ≠ yapıldı; takip başlangıcından önce çıkmış
 konaklama "Takip öncesi" (PR 1'de başlangıç = bugün; PR 2'de ayar). Saat `property_guest_settings`'ten
 (yalnız iki sütun), yoksa 14:00/12:00 "varsayılan" etiketiyle; "şimdi" yalnız `nowParts(tarih, saatDilimi)`.
-Filtre tercihi cihazda, kullanıcı kimliğiyle (görünüm tercihi, iş verisi değil). Staff görmez (rezervasyon
+Filtre tercihi cihazda, kullanıcı kimliğiyle (görünüm tercihi, iş verisi değil); görünüm masaüstü/telefon ayrı (`view`/`viewPhone`, telefonda varsayılan kart). Telefonda arama + tek "Filtre" paneli, etkin filtre × ile kalkan etiket; kart başlığı villa, altında misafir; durum hapı "Bugün giriş/çıkış", "Konaklıyor", "Yaklaşan · N gün". Yüzen ＋ bu sekmede telefonda gizli (kart durumlarını örtüyordu; ekleme üst çubukta). app.js yükleyicisi ≤ 2 KB ve tek bağ `renderBookingOpsTab` (`booking_ops_ui_tests` A5–A7); PR 2/3 kodu ayrı tembel modüle, verisi sekme açılınca okunur. Plan ve 15:00 varsayılanı: `docs/REZERVASYON_TAKIBI_PLAN.md`. Staff görmez (rezervasyon
 RLS'i `can_read_sales`). Ağı `booking_ops_tracking_tests`, `booking_ops_ui_tests`,
 `scripts/booking_ops_browser_test.js`. PR 2: phase145 (ev hazır, değerlendirme talebi/puanı, özel istek,
 not, işlem geçmişi); PR 3: uyarılar, özet çubuğu, ilerleme.

@@ -27,7 +27,9 @@
 }(typeof self !== 'undefined' ? self : this, function (T) {
   const BOS = '—';
   const AYLAR = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
-  const SAKLANAN = ['quick', 'view', 'sort', 'propertyId', 'channel', 'cleaning', 'invoice'];
+  // view: masaustu tercihi, viewPhone: telefon tercihi (telefonda varsayilan kart).
+  const SAKLANAN = ['quick', 'view', 'viewPhone', 'sort', 'propertyId', 'channel', 'cleaning', 'invoice'];
+  const FILTER_FIELDS = ['propertyId', 'channel', 'from', 'to', 'cleaning', 'invoice'];
 
   // Durum -> [ton, simge, kisa etiket]. Renk tek basina anlam tasimaz: simge + etiket.
   const TON = { done: '✓', pending: '◷', late: '!', muted: '–' };
@@ -75,12 +77,14 @@
     return m ? `${Number(m[3])} ${AYLAR[Number(m[2]) - 1]}` : BOS;
   }
 
+  const name2 = (list, v) => ((list.find(x => x[0] === v) || [])[1]) || v;
   const UNTRACKED_TITLE = 'Takip başlangıcından önce tamamlanmış konaklama: ne bekliyor ne tamamlandı sayılır.';
   function status(map, key, title) {
     const [tone, label] = map[key] || ['muted', BOS];
     const t = key === 'UNTRACKED' ? UNTRACKED_TITLE : title;
     // Bilinmeyen deger tek tire: simge eklenmez ("– —" kalabaligi).
-    if (label === BOS) return h('span', { class: 'rt-st rt-st--muted rt-st--none', title: t || null }, [h('span', { class: 'rt-st__label', text: BOS })]);
+    // Gri durum renk tasimaz: simge yalniz kalabalik yapar, metin yeter.
+    if (label === BOS || tone === 'muted') return h('span', { class: 'rt-st rt-st--muted rt-st--none', title: t || null }, [h('span', { class: 'rt-st__label', text: label })]);
     return h('span', { class: `rt-st rt-st--${tone}`, title: t || null }, [
       h('span', { class: 'rt-st__icon', 'aria-hidden': 'true', text: TON[tone] }),
       h('span', { class: 'rt-st__label', text: label })
@@ -90,18 +94,45 @@
   const invoiceStatus = r => status(INVOICE, r.invoice, r.invoice === 'NOT_YET' ? 'Fatura takibi çıkıştan sonra başlar.' : null);
   const laterStatus = key => status(LATER, key, key === 'UNKNOWN' ? LATER_TITLE : null);
 
-  function stageTag(r) {
-    const key = r.stage;
-    return h('span', { class: `rt-stage rt-stage--${String(key).toLowerCase()}`, text: T.STAGE_LABELS[key] || BOS });
+  function dayDiff(a, b) {
+    const x = Date.parse(String(a || '').slice(0, 10) + 'T00:00:00Z');
+    const y = Date.parse(String(b || '').slice(0, 10) + 'T00:00:00Z');
+    return Number.isFinite(x) && Number.isFinite(y) ? Math.round((y - x) / 86400000) : null;
+  }
+
+  /** Konaklamanin bugunku hali: renk + metin (renk tek basina anlam tasimaz). */
+  function situation(r, today) {
+    if (!r.tracked) return ['muted', 'Takip öncesi'];
+    if (r.arrivalToday) return ['arrive', 'Bugün giriş'];
+    if (r.departureToday) return ['depart', 'Bugün çıkış'];
+    if (r.stage === 'STAY') return ['stay', 'Konaklıyor'];
+    if (r.stage === 'PRE') {
+      const d = dayDiff(today, r.checkIn);
+      return ['soon', d === 1 ? 'Yarın giriş' : (d != null && d > 1 ? `Yaklaşan · ${d} gün` : 'Yaklaşan')];
+    }
+    return ['muted', 'Çıkış yaptı'];
+  }
+
+  function stageTag(r, today) {
+    const [tone, label] = situation(r, today);
+    return h('span', { class: `rt-stage rt-stage--${tone}`, text: label });
   }
 
   function timeSub(time, source) {
     return source === 'default' ? `${time} · varsayılan` : time;
   }
 
+  /** "28–30 Ara" (ayni ay) ya da "30 Ara – 2 Oca". */
+  function fmtRange(a, b) {
+    const x = String(a || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    const y = String(b || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (x && y && x[1] === y[1] && x[2] === y[2]) return `${Number(x[3])}–${Number(y[3])} ${AYLAR[Number(x[2]) - 1]}`;
+    return `${fmtDate(a)} – ${fmtDate(b)}`;
+  }
+
   function stayLine(r) {
-    const parts = [`${fmtDate(r.checkIn)} – ${fmtDate(r.checkOut)}`, `${r.nights} gece`];
-    if (r.pax) parts.push(`${r.pax} misafir`);
+    const parts = [fmtRange(r.checkIn, r.checkOut), `${r.nights} gece`];
+    if (r.pax) parts.push(`${r.pax} kişi`);
     parts.push(r.channelName);
     return parts.join(' · ');
   }
@@ -110,16 +141,19 @@
     const o = opts || {};
     const saved = (o.storage && typeof o.storage.load === 'function' && o.storage.load()) || {};
     const state = {
-      quick: 'all', view: null, sort: 'priority', search: '', propertyId: '', channel: '',
+      quick: 'all', view: null, viewPhone: null, sort: 'priority', search: '', propertyId: '', channel: '',
       from: '', to: '', cleaning: '', invoice: '', more: false
     };
     SAKLANAN.forEach(k => { if (typeof saved[k] === 'string') state[k] = saved[k]; });
     if (!T.QUICK_FILTERS.some(x => x.key === state.quick)) state.quick = 'all';
     if (!T.SORTS.some(x => x.key === state.sort)) state.sort = 'priority';
 
+    const phone = () => typeof o.isPhone === 'function' && !!o.isPhone();
+    const viewKey = () => (phone() ? 'viewPhone' : 'view');
     function viewMode() {
-      if (state.view === 'list' || state.view === 'cards') return state.view;
-      return typeof o.isPhone === 'function' && o.isPhone() ? 'cards' : 'list';
+      const v = state[viewKey()];
+      if (v === 'list' || v === 'cards') return v;
+      return phone() ? 'cards' : 'list';
     }
     function persist() {
       if (!o.storage || typeof o.storage.save !== 'function') return;
@@ -143,23 +177,96 @@
       ]);
     }
 
-    function controls(data) {
-      const villas = [['', 'Tüm villalar']].concat((data.properties || []).map(p => [String(p.id || p.key), p.name]));
-      const channels = [['', 'Tüm kanallar']].concat((data.channels || []).map(c => [String(c.code), c.name]));
+    function options(data) {
+      return {
+        villas: [['', 'Tüm villalar']].concat((data.properties || []).map(p => [String(p.id || p.key), p.name])),
+        channels: [['', 'Tüm kanallar']].concat((data.channels || []).map(c => [String(c.code), c.name])),
+        cleaning: [['', 'Hepsi'], ['pending', 'Bekliyor'], ['done', 'Tamamlandı']],
+        invoice: [['', 'Hepsi'], ['pending', 'Bekliyor'], ['done', 'Kesildi']],
+        sorts: T.SORTS.map(x => [x.key, x.label])
+      };
+    }
+
+    function searchField() {
+      return h('label', { class: 'rt-field rt-field--search' }, [
+        h('span', { class: 'sr-only', text: 'Ara' }),
+        h('input', { type: 'search', class: 'lex-input rt-input', placeholder: 'Misafir, villa veya rezervasyon no', 'data-rt-field': 'search', value: state.search, autocomplete: 'off' })
+      ]);
+    }
+
+    function viewToggle() {
       const view = viewMode();
+      return h('div', { class: 'rt-view', role: 'group', 'aria-label': 'Görünüm' }, [
+        h('button', { type: 'button', class: 'lex-tab', 'data-rt-view': 'list', 'aria-pressed': view === 'list' ? 'true' : 'false', text: 'Liste' }),
+        h('button', { type: 'button', class: 'lex-tab', 'data-rt-view': 'cards', 'aria-pressed': view === 'cards' ? 'true' : 'false', text: 'Kart' })
+      ]);
+    }
+
+    /** Etkin filtreler: [alan, gorunen metin]. Siralama filtre sayilmaz ama varsayilan degilse gosterilir. */
+    function activeFilters(op) {
+      const name = (list, v) => ((list.find(x => x[0] === v) || [])[1]) || v;
+      const out = [];
+      if (state.propertyId) out.push(['propertyId', name(op.villas, state.propertyId)]);
+      if (state.channel) out.push(['channel', name(op.channels, state.channel)]);
+      if (state.from) out.push(['from', `${fmtDate(state.from)} sonrası`]);
+      if (state.to) out.push(['to', `${fmtDate(state.to)} öncesi`]);
+      if (state.cleaning) out.push(['cleaning', `Temizlik: ${name(op.cleaning, state.cleaning)}`]);
+      if (state.invoice) out.push(['invoice', `Fatura: ${name(op.invoice, state.invoice)}`]);
+      return out;
+    }
+
+    function phoneControls(data) {
+      const op = options(data);
+      const active = activeFilters(op);
+      const sortLabel = state.sort !== 'priority' ? name2(op.sorts, state.sort) : '';
+      const row = h('div', { class: 'rt-controls rt-controls--phone' }, [
+        searchField(),
+        h('button', {
+          type: 'button', class: 'lex-btn rt-filter-btn', 'data-rt-panel': '1', 'aria-expanded': state.more ? 'true' : 'false', 'aria-controls': 'rtFilterPanel'
+        }, ['Filtre', active.length ? h('span', { class: 'rt-filter-btn__count', text: String(active.length) }) : null])
+      ]);
+      const nodes = [row];
+      if (active.length || sortLabel) {
+        nodes.push(h('div', { class: 'rt-active', role: 'group', 'aria-label': 'Etkin filtreler' },
+          active.map(([k, t]) => h('button', { type: 'button', class: 'rt-chip', 'data-rt-unset': k, 'aria-label': `${t} filtresini kaldır` }, [t, h('span', { 'aria-hidden': 'true', class: 'rt-chip__x', text: '×' })]))
+            .concat(sortLabel ? [h('span', { class: 'rt-chip rt-chip--info', text: `Sıra: ${sortLabel}` })] : [])));
+      }
+      if (state.more) {
+        nodes.push(h('div', { class: 'rt-panel', id: 'rtFilterPanel' }, [
+          h('div', { class: 'rt-panel__grid' }, [
+            select('propertyId', 'Villa', op.villas, state.propertyId),
+            select('channel', 'Kanal', op.channels, state.channel),
+            h('label', { class: 'rt-field' }, [h('span', { class: 'rt-field__label', text: 'Başlangıç' }),
+              h('input', { type: 'date', class: 'lex-input rt-input', 'data-rt-field': 'from', value: state.from })]),
+            h('label', { class: 'rt-field' }, [h('span', { class: 'rt-field__label', text: 'Bitiş' }),
+              h('input', { type: 'date', class: 'lex-input rt-input', 'data-rt-field': 'to', value: state.to })]),
+            select('cleaning', 'Temizlik', op.cleaning, state.cleaning),
+            select('invoice', 'Fatura', op.invoice, state.invoice),
+            select('sort', 'Sıralama', op.sorts, state.sort)
+          ]),
+          h('div', { class: 'rt-panel__foot' }, [
+            h('span', { class: 'rt-field__label', text: 'Görünüm' }),
+            viewToggle(),
+            active.length ? h('button', { type: 'button', class: 'lex-btn lex-btn--inline', 'data-rt-clear': 'all', text: 'Filtreleri temizle' }) : null,
+            h('button', { type: 'button', class: 'lex-btn lex-btn--inline', 'data-rt-panel': '1', text: 'Kapat' })
+          ])
+        ]));
+      }
+      return nodes;
+    }
+
+    function controls(data) {
+      if (phone()) return phoneControls(data);
+      const op = options(data);
+      const villas = op.villas;
+      const channels = op.channels;
       const extraCount = [state.from, state.to, state.cleaning, state.invoice].filter(Boolean).length;
       const row = h('div', { class: 'rt-controls' }, [
-        h('label', { class: 'rt-field rt-field--search' }, [
-          h('span', { class: 'sr-only', text: 'Ara' }),
-          h('input', { type: 'search', class: 'lex-input rt-input', placeholder: 'Misafir, villa veya rezervasyon no', 'data-rt-field': 'search', value: state.search, autocomplete: 'off' })
-        ]),
+        searchField(),
         select('propertyId', 'Villa', villas, state.propertyId),
         select('channel', 'Kanal', channels, state.channel),
-        select('sort', 'Sıralama', T.SORTS.map(x => [x.key, x.label]), state.sort),
-        h('div', { class: 'rt-view', role: 'group', 'aria-label': 'Görünüm' }, [
-          h('button', { type: 'button', class: 'lex-tab', 'data-rt-view': 'list', 'aria-pressed': view === 'list' ? 'true' : 'false', text: 'Liste' }),
-          h('button', { type: 'button', class: 'lex-tab', 'data-rt-view': 'cards', 'aria-pressed': view === 'cards' ? 'true' : 'false', text: 'Kart' })
-        ])
+        select('sort', 'Sıralama', op.sorts, state.sort),
+        viewToggle()
       ]);
       const more = h('details', { class: 'rt-more', open: state.more ? true : null }, [
         h('summary', { class: 'rt-more__toggle', 'data-rt-more': '1', text: extraCount ? `Diğer filtreler (${extraCount})` : 'Diğer filtreler' }),
@@ -168,8 +275,8 @@
             h('input', { type: 'date', class: 'lex-input rt-input', 'data-rt-field': 'from', value: state.from })]),
           h('label', { class: 'rt-field' }, [h('span', { class: 'rt-field__label', text: 'Bitiş' }),
             h('input', { type: 'date', class: 'lex-input rt-input', 'data-rt-field': 'to', value: state.to })]),
-          select('cleaning', 'Temizlik', [['', 'Hepsi'], ['pending', 'Bekliyor'], ['done', 'Tamamlandı']], state.cleaning),
-          select('invoice', 'Fatura', [['', 'Hepsi'], ['pending', 'Bekliyor'], ['done', 'Kesildi']], state.invoice),
+          select('cleaning', 'Temizlik', op.cleaning, state.cleaning),
+          select('invoice', 'Fatura', op.invoice, state.invoice),
           extraCount ? h('button', { type: 'button', class: 'lex-btn lex-btn--inline', 'data-rt-clear': '1', text: 'Temizle' }) : null
         ])
       ]);
@@ -180,10 +287,10 @@
       return h('button', { type: 'button', class: cls || 'lex-link', 'data-rt-open': String(r.id), text: text || BOS });
     }
 
-    function tableView(rows) {
+    function tableView(rows, today) {
       const head = ['Villa', 'Misafir', 'Giriş', 'Çıkış', 'Ev hazır', 'Temizlik', 'Fatura', 'Yorum talebi', 'Misafir durumu', 'Özel istek'];
       const body = rows.map(r => h('tr', { 'data-rt-row': String(r.id) }, [
-        h('td', {}, [h('span', { class: 'lex-cell__main', text: r.villaName }), stageTag(r)]),
+        h('td', {}, [h('span', { class: 'lex-cell__main', text: r.villaName }), stageTag(r, today)]),
         h('td', {}, [openButton(r, r.guest || 'Misafir adı yok'), h('span', { class: 'lex-cell__sub', text: [r.code, r.channelName].filter(Boolean).join(' · ') })]),
         h('td', {}, [h('span', { class: 'lex-cell__main', text: fmtDate(r.checkIn) }), h('span', { class: 'lex-cell__sub', text: timeSub(r.checkInTime, r.timeSource.checkIn) })]),
         h('td', {}, [h('span', { class: 'lex-cell__main', text: fmtDate(r.checkOut) }), h('span', { class: 'lex-cell__sub', text: `${timeSub(r.checkOutTime, r.timeSource.checkOut)} · ${r.nights} gece` })]),
@@ -201,18 +308,23 @@
       ]));
     }
 
-    function cardView(rows) {
-      return h('ul', { class: 'rt-cards' }, rows.map(r => h('li', { class: 'rt-card', 'data-rt-row': String(r.id) }, [
-        h('div', { class: 'rt-card__top' }, [h('span', { class: 'rt-card__villa', text: r.villaName }), stageTag(r)]),
-        openButton(r, r.guest || 'Misafir adı yok', 'lex-link rt-card__guest'),
-        h('p', { class: 'rt-card__stay', text: stayLine(r) }),
-        h('dl', { class: 'rt-card__grid' }, [
-          ['Ev hazır', laterStatus(r.ready)],
-          ['Temizlik', cleaningStatus(r)],
-          ['Fatura', invoiceStatus(r)],
-          ['Yorum talebi', laterStatus(r.reviewRequest)]
-        ].map(([k, v]) => h('div', { class: 'rt-card__item' }, [h('dt', { text: k }), h('dd', {}, v)])))
-      ])));
+    // Kart: villa birincil baslik, misafir ikincil; tarih/gece/kisi/kanal tek satir;
+    // dort durum iki sutunda (etiket + durum ayni satirda).
+    function cardView(rows, today) {
+      return h('ul', { class: 'rt-cards' }, rows.map(r => {
+        const tone = situation(r, today)[0];
+        return h('li', { class: `rt-card rt-card--${tone}`, 'data-rt-row': String(r.id) }, [
+          h('div', { class: 'rt-card__top' }, [h('h3', { class: 'rt-card__villa', text: r.villaName }), stageTag(r, today)]),
+          openButton(r, r.guest || 'Misafir adı yok', 'lex-link rt-card__guest'),
+          h('p', { class: 'rt-card__stay', text: stayLine(r) }),
+          h('dl', { class: 'rt-card__grid' }, [
+            ['Ev hazır', laterStatus(r.ready)],
+            ['Temizlik', cleaningStatus(r)],
+            ['Fatura', invoiceStatus(r)],
+            ['Yorum', laterStatus(r.reviewRequest)]
+          ].map(([k, v]) => h('div', { class: 'rt-card__item' }, [h('dt', { text: k }), h('dd', {}, v)])))
+        ]);
+      }));
     }
 
     function render() {
@@ -223,18 +335,21 @@
       const counts = T.quickCounts(all, today);
       const shown = T.sortRows(T.filterRows(all, state, today), state.sort, today);
       const focus = document.activeElement && rootEl.contains(document.activeElement)
-        ? { field: document.activeElement.getAttribute('data-rt-field'), pos: document.activeElement.selectionStart } : null;
+        ? { field: document.activeElement.getAttribute('data-rt-field'), panel: document.activeElement.hasAttribute && document.activeElement.hasAttribute('data-rt-panel'), pos: document.activeElement.selectionStart } : null;
 
       const nodes = [quickBar(counts)].concat(controls(data));
       if (data.notice) nodes.push(h('p', { class: 'rt-notice', text: data.notice }));
       nodes.push(h('p', { class: 'rt-count', 'aria-live': 'polite', text: `${shown.length} rezervasyon` }));
       if (!all.length) nodes.push(h('p', { class: 'rt-empty', text: 'Takip edilecek rezervasyon yok. İptal edilenler bu ekranda gösterilmez.' }));
       else if (!shown.length) nodes.push(h('p', { class: 'rt-empty', text: 'Bu filtreye uyan rezervasyon yok.' }));
-      else nodes.push(viewMode() === 'cards' ? cardView(shown) : tableView(shown));
+      else nodes.push(viewMode() === 'cards' ? cardView(shown, today) : tableView(shown, today));
 
       while (rootEl.firstChild) rootEl.removeChild(rootEl.firstChild);
       nodes.forEach(n => rootEl.appendChild(n));
-      if (focus && focus.field) {
+      if (focus && focus.panel) {
+        const btn = rootEl.querySelector('[data-rt-panel]');
+        if (btn) btn.focus();
+      } else if (focus && focus.field) {
         const el = rootEl.querySelector(`[data-rt-field="${focus.field}"]`);
         if (el) {
           el.focus();
@@ -249,8 +364,23 @@
       const quick = t.closest('[data-rt-quick]');
       if (quick) { state.quick = quick.getAttribute('data-rt-quick'); persist(); render(); return; }
       const view = t.closest('[data-rt-view]');
-      if (view) { state.view = view.getAttribute('data-rt-view'); persist(); render(); return; }
-      if (t.closest('[data-rt-clear]')) { state.from = ''; state.to = ''; state.cleaning = ''; state.invoice = ''; persist(); render(); return; }
+      if (view) { state[viewKey()] = view.getAttribute('data-rt-view'); persist(); render(); return; }
+      const clear = t.closest('[data-rt-clear]');
+      if (clear) {
+        const fields = clear.getAttribute('data-rt-clear') === 'all' ? FILTER_FIELDS : ['from', 'to', 'cleaning', 'invoice'];
+        fields.forEach(k => { state[k] = ''; });
+        persist(); render(); return;
+      }
+      const unset = t.closest('[data-rt-unset]');
+      if (unset) {
+        const k = unset.getAttribute('data-rt-unset');
+        if (FILTER_FIELDS.includes(k)) { state[k] = ''; persist(); render(); }
+        return;
+      }
+      if (t.closest('[data-rt-panel]')) {
+        state.more = !state.more;
+        render(); return;
+      }
       const open = t.closest('[data-rt-open]');
       if (open && typeof o.onOpen === 'function') o.onOpen(open.getAttribute('data-rt-open'));
     }

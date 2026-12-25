@@ -5698,30 +5698,58 @@ button.pricing-day.is-booked:hover { background: var(--fox-info-bg); border-colo
 .rt-st--late { background: var(--lx-down-bg); color: var(--lx-down-fg); }
 .rt-st--muted { background: transparent; color: var(--lx-text-2); padding-left: 0; }
 
-.rt-stage { display: inline-block; margin-top: 3px; font-size: 12px; color: var(--lx-text-2); }
-.rt-stage--stay { color: var(--lx-up-fg); }
+/* Konaklamanin bugunku hali: hap bicimi (durum etiketlerinden ayrilsin), renk + metin. */
+.rt-stage { display: inline-block; margin-top: 3px; font-size: 12px; line-height: 1.3; padding: 1px 8px; border-radius: 999px; white-space: nowrap; color: var(--lx-text-2); border: 1px solid transparent; }
+.rt-stage--arrive { background: var(--lx-up-bg); color: var(--lx-up-fg); }
+.rt-stage--depart { background: var(--lx-wait-bg); color: var(--lx-wait-fg); }
+.rt-stage--stay { background: var(--lx-keep-bg); color: var(--lx-keep-fg); }
+.rt-stage--soon { border-color: var(--lx-line); color: var(--lx-text); }
+.rt-stage--muted { padding-left: 0; padding-right: 0; }
 
-.rt-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
-.rt-card { border: 1px solid var(--lx-line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.rt-card__top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-.rt-card__villa { font-size: 13px; font-weight: 500; color: var(--lx-text-2); }
-.rt-card__top .rt-stage { margin-top: 0; }
-.rt-card__guest.lex-link { font-size: 16px; }
-.rt-card__stay { margin: 0; font-size: 13px; color: var(--lx-text-2); }
-.rt-card__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin: 6px 0 0; }
-.rt-card__item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rt-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; }
+.rt-card { border: 1px solid var(--lx-line); border-left: 3px solid var(--lx-line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; background: var(--lx-bg); }
+/* Kenar cizgisi tek basina zayif (1,5:1 / 2,2:1); sol vurgu her kartta en az 6:1. */
+.rt-card--soon, .rt-card--muted { border-left-color: var(--lx-text-2); }
+.rt-card--arrive { border-left-color: var(--lx-up-fg); }
+.rt-card--depart { border-left-color: var(--lx-wait-fg); }
+.rt-card--stay { border-left-color: var(--lx-keep-fg); }
+.rt-card__top { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; }
+.rt-card__villa { margin: 0; font-size: 16px; font-weight: 500; line-height: 1.3; color: var(--lx-text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rt-card__top .rt-stage { margin-top: 0; flex: 0 0 auto; }
+.rt-card__guest.lex-link { align-self: flex-start; max-width: 100%; font-size: 14px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rt-card__stay { margin: 0; font-size: 13px; line-height: 1.35; color: var(--lx-text-2); }
+.rt-card__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; margin: 6px 0 0; padding-top: 6px; border-top: 1px solid var(--lx-line); }
+.rt-card__item { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; row-gap: 2px; min-width: 0; }
 .rt-card__item dt { font-size: 12px; color: var(--lx-text-2); }
-.rt-card__item dd { margin: 0; }
+.rt-card__item dd { margin: 0; min-width: 0; }
+.rt-card .rt-st { font-size: 12px; padding: 1px 6px; gap: 4px; }
+.rt-card .rt-st--muted { padding-left: 0; }
+
+/* Telefon: arama + tek Filtre dugmesi, etkin filtreler kompakt etiket, acilir panel. */
+.rt-controls--phone { flex-wrap: nowrap; align-items: stretch; }
+.rt-controls--phone .rt-field--search { flex: 1 1 auto; }
+.rt-filter-btn { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; min-height: 40px; padding: 0 12px; }
+.rt-filter-btn[aria-expanded="true"] { background: var(--lx-text); color: var(--lx-bg); border-color: var(--lx-text); }
+.rt-filter-btn__count { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; font-size: 12px; background: var(--lx-up-bg); color: var(--lx-up-fg); }
+.rt-active { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.rt-chip { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; min-height: 32px; padding: 0 10px; border: 1px solid var(--lx-line); border-radius: 999px; background: transparent; color: var(--lx-text); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.rt-chip__x { font-size: 15px; line-height: 1; color: var(--lx-text-2); }
+.rt-chip--info { cursor: default; color: var(--lx-text-2); }
+.rt-panel { border: 1px solid var(--lx-line); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+.rt-panel__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.rt-panel__grid .rt-field { min-width: 0; }
+.rt-panel__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rt-panel__foot .rt-view { margin-left: 0; }
+.rt-panel__foot .lex-btn--inline { margin-top: 0; }
+.rt-panel__foot .lex-btn--inline:last-child { margin-left: auto; }
 
 @media (max-width: 640px) {
-  .rt-field--search { flex-basis: 100%; }
-  /* Ilk bakista kart gorunsun: secim kutularinin kendi metni yeterli, etiket yalniz ekran okuyucuda. */
-  .rt-controls:not(.rt-controls--more) .rt-field__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .rt-controls > .rt-field:not(.rt-field--search) { flex: 1 1 calc(50% - 4px); }
-  .rt-view { margin-left: 0; }
+  .rt-root { gap: 8px; }
   .rt-view .lex-tab, .rt-quick .lex-tab { min-height: 40px; }
   .rt-quick { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .rt-quick .lex-tab { flex: 0 0 auto; }
   .rt-cards { grid-template-columns: 1fr; }
-  .rt-card { padding: 10px 12px; }
+  .rt-panel .rt-input { min-height: 40px; }
+  /* Yuzen + kayarken kartin sag sutununu (durumlar) ortuyordu; ayni ekleme ust cubuktaki + dugmesinde. */
+  body:has(#tab-tracking.active) .mobile-quick-booking { display: none !important; }
 }

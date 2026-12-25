@@ -147,6 +147,9 @@
     const active = (o.bookings || []).filter(b => b && b.checkIn && b.checkOut
       && String(b.status || '').toUpperCase() !== 'CANCELLED' && !isBulk(b));
 
+    const activeIds = new Set(active.map(b => String(b.id)));
+    const isCheckedOut = (x) => String(x.status || '').toUpperCase() === 'CHECKED_OUT';
+
     // Mulk bazinda giris sirasina gore: onceki konaklama ve ayni gun devir.
     const byProperty = {};
     active.forEach(b => { (byProperty[propertyKeyOf(b)] = byProperty[propertyKeyOf(b)] || []).push(b); });
@@ -175,6 +178,14 @@
       const checkOutTime = outTime || DEFAULT_TIMES.checkOut;
 
       // Giris oncesi temizlik: onceki cikistan bu girise kadar, yapilmadi (SKIPPED) haric en yenisi.
+      //  - onceki konaklamaya bagli gorev her zaman aday (erken cikista gun one alinir, L-280);
+      //  - baska bir etkin konaklamaya bagli gorev aday DEGIL: gorev yazilamadiysa
+      //    (satis rolu) eski tarihte kalmis olabilir;
+      //  - iptal / bilinmeyen rezervasyona bagli gorev yalniz gercekten yapildiysa sayilir.
+      const prevEarly = prev && isCheckedOut(prev);
+      const prevLinked = prev ? (o.cleaningTasks || []).find(t => t && t.bookingId === prev.id && t.status !== 'SKIPPED') : null;
+      let lower = prev ? prev.checkOut : null;
+      if (prevEarly && prevLinked && prevLinked.date < lower && prevLinked.date >= prev.checkIn) lower = prevLinked.date;
       const candidates = [];
       const seen = new Set();
       [pid, b.villa, b.propertyId].filter(Boolean).map(String).forEach(k => (tasksByProperty[k] || []).forEach(t => {
@@ -182,9 +193,14 @@
         if (seen.has(tid)) return;
         seen.add(tid);
         if (t.date > b.checkIn) return;
-        if (prev && t.date < prev.checkOut) return;
         if (t.bookingId && t.bookingId === b.id) return;
         if (t.status === 'SKIPPED') return;
+        if (t.bookingId && prev && t.bookingId === prev.id) { candidates.push(t); return; }
+        if (lower && t.date < lower) return;
+        if (t.bookingId) {
+          if (activeIds.has(String(t.bookingId))) return;
+          if (t.status !== 'DONE') return;
+        }
         candidates.push(t);
       }));
       candidates.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : 0));
@@ -198,7 +214,7 @@
 
       // Temizlik (giris oncesi): giris olduktan sonra bekleyen sayilmaz.
       const cState = cleaningState(arrivalTask);
-      const prevOut = prev ? reached(prev.checkOut, checkOutTime, now) : true;
+      const prevOut = prev ? (prevEarly || reached(prev.checkOut, checkOutTime, now)) : true;
       const leadDays = daysBetween(now.date, b.checkIn);
       let cleaning;
       if (cState === 'DONE') cleaning = 'DONE';

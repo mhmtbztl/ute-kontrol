@@ -120,6 +120,66 @@ console.log('\n== D. Giriş öncesi temizlik eşlemesi ==');
   check(early[0].cleaning !== 'DONE' && early[0].departureCleaning === 'DONE', 'D13. Misafirin kendi çıkış temizliği giriş hazırlığı sayılmaz', early[0].cleaning);
   const staying = build([bk('s', 'seyir', '2026-12-26', '2026-12-29')], []);
   check(!staying[0].pending.includes('cleaning'), 'D12. Giriş olduktan sonra giriş temizliği bekleyen sayılmaz');
+
+  // Iptal / tarih degisikligi: gorev yazilamadiysa (satis rolu, 42501) planli gorev eski haliyle kalir.
+  const at1230 = { now: { date: '2026-12-28', time: '12:30' } };
+  const cancelledStale = build([
+    bk('a', 'zirve', '2026-12-20', '2026-12-25'),
+    bk('c', 'zirve', '2026-12-25', '2026-12-27', { status: 'CANCELLED' }),
+    bk('n', 'zirve', '2026-12-28', '2026-12-30')
+  ], [
+    task('ta', 'zirve', '2026-12-25', { bookingId: 'a', status: 'DONE' }),
+    task('tc', 'zirve', '2026-12-27', { bookingId: 'c' })
+  ], at1230);
+  check(byId(cancelledStale, 'n').cleaning === 'DONE' && byId(cancelledStale, 'n').cleaningTask.id === 'ta',
+    'D14. İptal edilen rezervasyonun planlı kalmış görevi sonraki girişin hazırlığı sayılmaz', byId(cancelledStale, 'n').cleaningTask && byId(cancelledStale, 'n').cleaningTask.id);
+  const cancelledOnly = build([
+    bk('c', 'zirve', '2026-12-25', '2026-12-27', { status: 'CANCELLED' }),
+    bk('n', 'zirve', '2026-12-28', '2026-12-30')
+  ], [task('tc', 'zirve', '2026-12-27', { bookingId: 'c' })], at1230);
+  check(byId(cancelledOnly, 'n').cleaning === 'MISSING', 'D15. Yalnız iptal rezervasyonun planlı görevi varsa: görev yok', byId(cancelledOnly, 'n').cleaning);
+  const cancelledDone = build([
+    bk('c', 'zirve', '2026-12-25', '2026-12-27', { status: 'CANCELLED' }),
+    bk('n', 'zirve', '2026-12-28', '2026-12-30')
+  ], [task('tc', 'zirve', '2026-12-27', { bookingId: 'c', status: 'DONE' })], at1230);
+  check(byId(cancelledDone, 'n').cleaning === 'DONE', 'D16. İptal rezervasyonun gerçekten yapılmış temizliği evi hazırlamıştır', byId(cancelledDone, 'n').cleaning);
+  // Tarihi ileri alinan rezervasyonun gorevi eski tarihte kalmis.
+  const moved = build([
+    bk('m', 'zirve', '2027-01-10', '2027-01-12'),
+    bk('n', 'zirve', '2026-12-28', '2026-12-30')
+  ], [task('tm', 'zirve', '2026-12-27', { bookingId: 'm' })], at1230);
+  check(byId(moved, 'n').cleaning === 'MISSING', 'D17. Tarihi değişen rezervasyonun eski tarihte kalan görevi başka girişe eşlenmez', byId(moved, 'n').cleaning);
+  const movedDone = build([
+    bk('m', 'zirve', '2027-01-10', '2027-01-12'),
+    bk('n', 'zirve', '2026-12-28', '2026-12-30')
+  ], [task('tm', 'zirve', '2026-12-27', { bookingId: 'm', status: 'DONE' })], at1230);
+  check(byId(movedDone, 'n').cleaning !== 'DONE', 'D18. Başka konaklamaya bağlı görev, yapılmış olsa da bu girişi "tamamlandı" yapmaz', byId(movedDone, 'n').cleaning);
+  // Erken cikis (L-280): onceki misafirin gorevi cikis tarihinden once bir gune alinir.
+  const earlyPrev = build([
+    bk('p', 'zirve', '2026-12-22', '2026-12-28', { status: 'CHECKED_OUT' }),
+    bk('n', 'zirve', '2026-12-28', '2026-12-30')
+  ], [task('tp', 'zirve', '2026-12-26', { bookingId: 'p', status: 'DONE' })], { now: { date: '2026-12-28', time: '09:00' } });
+  check(byId(earlyPrev, 'n').cleaning === 'DONE', 'D19. Önceki misafir erken çıktıysa öne alınmış temizliği bu girişe eşlenir', byId(earlyPrev, 'n').cleaning);
+  const earlyPrevPlanned = build([
+    bk('p', 'zirve', '2026-12-22', '2026-12-28', { status: 'CHECKED_OUT' }),
+    bk('n', 'zirve', '2026-12-28', '2026-12-30')
+  ], [task('tp', 'zirve', '2026-12-26', { bookingId: 'p' })], { now: { date: '2026-12-28', time: '09:00' } });
+  check(byId(earlyPrevPlanned, 'n').cleaning === 'PLANNED' && byId(earlyPrevPlanned, 'n').pending.includes('cleaning'),
+    'D20. "Çıkış yaptı" işaretli önceki misafir çıkmış sayılır; temizlik bekliyor', byId(earlyPrevPlanned, 'n').cleaning);
+  // Ayni gun devir: iki satir ayri gorevleri gosterir.
+  const turn = build([
+    bk('a', 'zirve', '2026-12-26', '2026-12-28'),
+    bk('b', 'zirve', '2026-12-28', '2026-12-30')
+  ], [
+    task('t0', 'zirve', '2026-12-26', { status: 'DONE' }),
+    task('ta', 'zirve', '2026-12-28', { bookingId: 'a', workflowState: 'AWAITING_INSPECTION' }),
+    task('tb', 'zirve', '2026-12-30', { bookingId: 'b' })
+  ], at1230);
+  const ta = byId(turn, 'a'); const tb = byId(turn, 'b');
+  check(tb.cleaningTask.id === 'ta' && tb.cleaning === 'AWAITING_APPROVAL' && tb.turnoverToday,
+    'D21. Aynı gün devir: girenin hazırlığı = çıkanın temizliği', tb.cleaningTask && tb.cleaningTask.id);
+  check(ta.cleaningTask.id === 't0' && ta.departureCleaningTask.id === 'ta' && tb.departureCleaningTask.id === 'tb',
+    'D22. Aynı gün devir: çıkanın kendi giriş hazırlığı ve çıkış temizliği karışmaz');
 }
 
 console.log('\n== E. Fatura ==');

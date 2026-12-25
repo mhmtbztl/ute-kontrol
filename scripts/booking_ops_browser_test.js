@@ -1,4 +1,4 @@
-/** Rezervasyon Takibi (PR 1, 25.12.2026) — gercek Chrome, yerel fixture. Masaustu 1280 ve telefon 390:
+/** Rezervasyon Takibi (PR 1, 25.12.2026) — gercek Chrome, yerel fixture. Masaustu 1280, telefon 360 / 390 / 430:
  *  menu kalemi, iptal haric liste, oncelik sirasi (bugun giris + ayni gun devir en ustte), yonetici onayi
  *  bekleyen temizlik, mulk saati / varsayilan saat, hizli filtre + yenilemede hatirlanmasi, arama,
  *  telefonda kart ve yatay tasma yok, staff rolunde sekme gizli, ve HIC yazma istegi gitmemesi. */
@@ -52,7 +52,8 @@ function kur() {
   const browser = await chromium.launch({ executablePath, headless: true });
   const yazmalar = [];
   try {
-    for (const vp of [{ width: 1280, height: 900, ad: 'masaustu' }, { width: 390, height: 844, ad: 'telefon' }]) {
+    for (const vp of [{ width: 1280, height: 900, ad: 'masaustu' }, { width: 360, height: 780, ad: 'telefon-360' },
+      { width: 390, height: 844, ad: 'telefon' }, { width: 430, height: 932, ad: 'telefon-430' }]) {
       console.log('\n=== ' + vp.ad + ' ' + vp.width);
       const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.width < 640 });
       const page = await context.newPage();
@@ -88,7 +89,25 @@ function kur() {
           kart: host.querySelectorAll('.rt-card').length,
           tablo: host.querySelectorAll('table.rt-table').length,
           tasma: document.documentElement.scrollWidth - window.innerWidth,
-          ilkKart: (() => { const c = host.querySelector('.rt-card'); return c ? Math.round(c.getBoundingClientRect().height) : null; })()
+          ilkKart: (() => { const c = host.querySelector('.rt-card'); return c ? Math.round(c.getBoundingClientRect().height) : null; })(),
+          // Kesilen metin: kartta tasan baslik/misafir/satir
+          kesik: Array.from(host.querySelectorAll('.rt-card__villa, .rt-card__guest, .rt-card__stay, .rt-stage, .rt-st, .rt-quick .lex-tab, .rt-filter-btn'))
+            .filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.textContent),
+          // Ust uste binen: kart icinde baslik ile durum hapi, arama ile filtre dugmesi
+          binen: (() => {
+            const kes = (a, b) => a && b && !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+            const out = [];
+            host.querySelectorAll('.rt-card').forEach(c => {
+              const v = c.querySelector('.rt-card__villa')?.getBoundingClientRect(); const t = c.querySelector('.rt-stage')?.getBoundingClientRect();
+              if (kes(v, t)) out.push('kart ' + c.textContent.slice(0, 20));
+              if (c.getBoundingClientRect().right > window.innerWidth) out.push('kart taşıyor');
+            });
+            const a = host.querySelector('.rt-field--search')?.getBoundingClientRect(); const b = host.querySelector('.rt-filter-btn')?.getBoundingClientRect();
+            if (kes(a, b)) out.push('arama/filtre');
+            return out;
+          })(),
+          durumlar: Array.from(host.querySelectorAll('.rt-stage')).map(e => e.textContent),
+          gizliSecim: !host.querySelector('[data-rt-field="propertyId"]') || host.querySelector('[data-rt-field="propertyId"]').offsetParent === null
         };
       });
       check(d.menu && d.aktif === 'tab-tracking', 'Menüde "Rezervasyon Takibi" var ve sekme açılıyor', d);
@@ -100,12 +119,56 @@ function kur() {
       check(/Takip öncesi/.test(d.metin), 'Geçmiş konaklama "Takip öncesi" (ne bekliyor ne tamamlandı)', '');
       if (vp.width < 640) {
         check(d.kart === 6 && d.tablo === 0, 'Telefonda varsayılan kart görünümü', d);
-        check(d.ilkKart && d.ilkKart <= 200, 'Kart kompakt (≤200 px)', d.ilkKart);
+        check(d.ilkKart && d.ilkKart <= 150, 'Kart kompakt (≤150 px)', d.ilkKart);
+        check(d.kesik.length === 0, 'Kartta ve filtre alanında kesilen metin yok', d.kesik);
+        check(d.binen.length === 0, 'Üst üste binen öğe yok', d.binen);
+        check(d.gizliSecim === true, 'Telefonda villa/kanal/sıralama ilk ekranda değil (Filtre panelinde)', d.gizliSecim);
+        check(['Bugün giriş', 'Bugün çıkış', 'Konaklıyor', 'Yarın giriş', 'Takip öncesi'].every(x => d.durumlar.includes(x)) && d.durumlar.some(x => /^Yaklaşan · \d+ gün$/.test(x)),
+          'Bugün giriş / çıkış, konaklıyor, yaklaşan ayrı metinle', d.durumlar);
       } else {
         check(d.tablo === 1 && d.kart === 0, 'Masaüstünde kompakt tablo', d);
       }
       check(d.tasma <= 0, 'Sayfada yatay taşma yok', d.tasma);
       if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, `rezervasyon-takibi-${vp.ad}.png`), fullPage: vp.width >= 640 });
+
+      if (vp.width < 640) {
+        // Listenin sonunda yuzen + ve alt menu son karti ortmez.
+        const alt = await page.evaluate(async () => {
+          window.scrollTo(0, document.documentElement.scrollHeight);
+          await new Promise(r => setTimeout(r, 120));
+          const kes = (a, b) => !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+          const kartlar = Array.from(document.querySelectorAll('#bookingOpsRoot .rt-card'));
+          const son = kartlar[kartlar.length - 1].getBoundingClientRect();
+          const gor = el => el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0;
+          const fab = document.querySelector('.mobile-quick-booking'); const bar = document.getElementById('mobileTabbar');
+          return { fab: gor(fab), ustArti: gor(document.getElementById('quickAddBtn')), fabKes: gor(fab) && kes(son, fab.getBoundingClientRect()), barKes: gor(bar) && kes(son, bar.getBoundingClientRect()) };
+        });
+        check(!alt.fabKes && !alt.barKes, 'Liste sonunda hızlı ekleme düğmesi ve alt menü son kartı örtmüyor', alt);
+        check(!alt.fab && alt.ustArti, 'Yüzen + bu ekranda kartları örtmez (gizli); ekleme üst çubuktaki + düğmesinde', alt);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        // Tek Filtre dugmesi -> panel; etkin filtre kompakt etiket
+        await page.click('[data-rt-panel]');
+        const acik = await page.evaluate(() => ({
+          panel: !!document.querySelector('#rtFilterPanel'),
+          alanlar: ['propertyId', 'channel', 'from', 'to', 'sort', 'cleaning', 'invoice'].every(k => document.querySelector('#rtFilterPanel [data-rt-field="' + k + '"]')),
+          gorunum: !!document.querySelector('#rtFilterPanel [data-rt-view="list"]'),
+          tasma: document.documentElement.scrollWidth - window.innerWidth
+        }));
+        check(acik.panel && acik.alanlar && acik.gorunum && acik.tasma <= 0, 'Filtre paneli: villa, kanal, tarih, sıralama, görünüm tek yerde; taşma yok', acik);
+        await page.selectOption('#rtFilterPanel [data-rt-field="propertyId"]', 'prop-2');
+        if (SHOT_DIR && vp.ad === 'telefon') await page.screenshot({ path: path.join(SHOT_DIR, 'rezervasyon-takibi-telefon-filtreler.png') });
+        await page.click('[data-rt-panel]');
+        const etiket = await page.evaluate(() => ({
+          chip: document.querySelector('[data-rt-unset="propertyId"]')?.textContent,
+          sayi: document.querySelector('.rt-filter-btn__count')?.textContent,
+          kart: document.querySelectorAll('#bookingOpsRoot .rt-card').length
+        }));
+        check(/Villa Zirve/.test(etiket.chip || '') && etiket.sayi === '1' && etiket.kart === 2, 'Etkin filtre kompakt etiket + sayı olarak görünüyor', etiket);
+        if (SHOT_DIR && vp.ad === 'telefon') await page.screenshot({ path: path.join(SHOT_DIR, 'rezervasyon-takibi-telefon-etkin-filtre.png') });
+        await page.click('[data-rt-unset="propertyId"]');
+        const kalkti = await page.evaluate(() => document.querySelectorAll('#bookingOpsRoot .rt-card').length);
+        check(kalkti === 6, 'Etiketteki × ile filtre tek dokunuşla kalkıyor', kalkti);
+      }
 
       // Hizli filtre + yenilemede hatirlanir
       await page.click('[data-rt-quick="arrivals"]');
@@ -122,23 +185,19 @@ function kur() {
       const ara = await page.evaluate(() => Array.from(document.querySelectorAll('#bookingOpsRoot [data-rt-row]')).map(x => x.textContent.slice(0, 30)));
       check(ara.length === 1 && /Doğuş/.test(ara[0]), 'Villa adıyla Türkçe harf duyarsız arama', ara);
       await page.fill('[data-rt-field="search"]', '');
-      if (vp.width < 640 && SHOT_DIR) {
-        await page.click('.rt-more__toggle');
-        await page.screenshot({ path: path.join(SHOT_DIR, 'rezervasyon-takibi-telefon-filtreler.png') });
-      }
 
       // Ayrinti mevcut rezervasyon panelinde acilir (ayri sayfa yok)
       await page.click('#bookingOpsRoot [data-rt-open]');
       await page.waitForTimeout(200);
       const panel = await page.evaluate(() => (typeof SidePanel !== 'undefined' && typeof SidePanel.isOpen === 'function') ? SidePanel.isOpen() : !!document.querySelector('.side-panel.open, .side-panel[aria-hidden="false"]'));
       check(panel, 'Misafir adına dokununca rezervasyon ayrıntısı yan panelde açılıyor', panel);
-      if (vp.width < 640 && SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, 'rezervasyon-takibi-telefon-ayrinti.png') });
+      if (SHOT_DIR && (vp.ad === 'telefon' || vp.ad === 'masaustu')) await page.screenshot({ path: path.join(SHOT_DIR, `rezervasyon-takibi-${vp.ad}-ayrinti.png`) });
 
       // Gece temasi
-      if (SHOT_DIR && vp.width < 640) {
-        await page.evaluate(() => { if (typeof SidePanel !== 'undefined') SidePanel.close(); document.documentElement.setAttribute('data-theme', 'dark'); });
-        await page.waitForTimeout(100);
-        await page.screenshot({ path: path.join(SHOT_DIR, 'rezervasyon-takibi-telefon-gece.png') });
+      if (SHOT_DIR && (vp.ad === 'telefon' || vp.ad === 'masaustu')) {
+        await page.evaluate(() => { if (typeof SidePanel !== 'undefined') SidePanel.close(); document.documentElement.setAttribute('data-theme', 'dark'); window.scrollTo(0, 0); });
+        await page.waitForTimeout(150);
+        await page.screenshot({ path: path.join(SHOT_DIR, `rezervasyon-takibi-${vp.ad}-gece.png`) });
       }
       check(errs.length === 0, 'Konsolda hata yok (CSP dahil)', errs);
       await context.close();

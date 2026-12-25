@@ -16957,8 +16957,8 @@ function openMarketingWorkspace() {
 
 // REZERVASYON TAKIBI (PR 1, 25.12.2026, salt okunur): hesap, veri ve cizim
 // core/booking_ops_*.js'de, sekme acilinca yuklenir (acilis butcesi, L-163).
-const BOOKING_OPS_ENGINE_URL = 'core/booking_ops_tracking.js?v=f2da756c';
-const BOOKING_OPS_UI_URL = 'core/booking_ops_ui.js?v=d256a34b';
+const BOOKING_OPS_ENGINE_URL = 'core/booking_ops_tracking.js?v=607d7f64';
+const BOOKING_OPS_UI_URL = 'core/booking_ops_ui.js?v=0dbc218f';
 let bookingOpsLoading = null;
 let bookingOpsUi = null;
 function renderBookingOpsTab() {

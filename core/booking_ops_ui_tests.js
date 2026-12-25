@@ -70,6 +70,17 @@ console.log('\n== A. Kaynak sınırları ==');
     'A3. Tek sorgu saat okumasıdır; hiçbir kayıt yazılmaz (PR 1 salt okunur)');
   const eng = fs.readFileSync(path.join(__dirname, 'booking_ops_tracking.js'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   check(!/supabase|\.from\(|fetch\(|localStorage/.test(eng), 'A4. Motor saf: ağ ve depolama yok');
+  // Acilis butcesi (L-163, 2,22 MiB; PR 1 sonunda bosluk ~3,5 KB): takip modulleri acilista
+  // yuklenmez, app.js'te yalniz ince yukleyici kalir. PR 2/3 yeni kodu ayri tembel modullere koyar.
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  check(!/<script[^>]*src="core\/booking_ops/.test(html), 'A5. Takip modülleri index.html ile açılışta yüklenmez');
+  const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const bas = app.indexOf('// REZERVASYON TAKIBI (PR 1');
+  const son = app.indexOf('\n}', app.indexOf('function renderBookingOpsTab')) + 2;
+  const blok = bas >= 0 && son > bas ? Buffer.byteLength(app.slice(bas, son), 'utf8') : Infinity;
+  check(blok <= 2048, 'A6. app.js içindeki takip yükleyicisi ≤ 2 KB (mantık tembel modülde)', blok);
+  const disari = (app.slice(0, bas) + app.slice(son)).replace(/renderBookingOpsTab/g, '').match(/booking_ops|BookingOps|bookingOps/g) || [];
+  check(disari.length === 0, 'A7. app.js takip modülüne yalnız yükleyiciden bağlanır (dışarıda yalnız renderBookingOpsTab)', disari);
 }
 
 console.log('\n== B. Masaüstü tablo ==');
@@ -120,14 +131,50 @@ console.log('\n== D. Telefon: kart ==');
   check(cards.length === 3 && root.byTag('table').length === 0, 'D1. Telefonda varsayılan kart görünümü');
   const c = cards[0];
   const labels = c.byTag('dt').map(n => n.textContent);
-  check(JSON.stringify(labels) === JSON.stringify(['Ev hazır', 'Temizlik', 'Fatura', 'Yorum talebi']), 'D2. Kartta dört temel takip alanı', labels);
-  check(c.byClass('rt-card__villa')[0].textContent === 'Villa Zirve' && c.textContent.includes('Ahmet Yılmaz'), 'D3. Üstte villa ve misafir');
-  check(c.byClass('rt-card__stay')[0].textContent === '28 Ara – 30 Ara · 2 gece · 8 misafir · Booking.com', 'D4. Tarih · gece · misafir · kanal tek satır', c.byClass('rt-card__stay')[0].textContent);
+  check(JSON.stringify(labels) === JSON.stringify(['Ev hazır', 'Temizlik', 'Fatura', 'Yorum']), 'D2. Kartta dört temel takip alanı', labels);
+  const villa = c.byClass('rt-card__villa')[0];
+  const kids = c.all();
+  check(villa.tagName === 'H3' && villa.textContent === 'Villa Zirve' && kids.indexOf(villa) < kids.indexOf(c.byClass('rt-card__guest')[0]),
+    'D3. Villa birincil başlık (h3), misafir ikincil başlık');
+  check(c.byClass('rt-card__stay')[0].textContent === '28–30 Ara · 2 gece · 8 kişi · Booking.com', 'D4. Tarih · gece · misafir · kanal tek satır', c.byClass('rt-card__stay')[0].textContent);
   const ready = c.byTag('dd')[0];
   check(ready.textContent.includes('—') && !ready.textContent.includes('✓'), 'D5. Ev hazır kaydı yok: "—", tamamlandı gösterilmez');
-  const listBtn = root.querySelector('[data-rt-view="list"]');
-  fire(root, listBtn, 'click');
-  check(root.byTag('table').length === 1, 'D6. Kullanıcı liste görünümüne geçebilir');
+  check(root.querySelector('[data-rt-view="list"]') === null, 'D6a. Görünüm seçici ana ekranı kalabalıklaştırmaz (filtre panelinde)');
+  fire(root, root.querySelector('[data-rt-panel]'), 'click');
+  fire(root, root.querySelector('[data-rt-view="list"]'), 'click');
+  check(root.byTag('table').length === 1, 'D6. Kullanıcı panelden liste görünümüne geçebilir');
+}
+
+console.log('\n== F. Telefon: filtre alanı, durum etiketi ==');
+{
+  let saved = null;
+  const root = new Node('div');
+  UI.mount(root, { getData: data, isPhone: () => true, storage: { load: () => null, save: o => { saved = o; } } }).render();
+  check(root.querySelector('[data-rt-field="propertyId"]') === null && root.querySelector('[data-rt-field="sort"]') === null
+    && root.querySelector('[data-rt-panel]') && root.querySelector('[data-rt-quick="all"]'),
+    'F1. Telefonda hızlı filtreler ve tek "Filtre" düğmesi; villa/kanal/sıralama kapalı panelde');
+  const btn = root.querySelector('[data-rt-panel]');
+  check(btn.getAttribute('aria-expanded') === 'false', 'F2. Filtre düğmesi kapalı olduğunu bildirir');
+  fire(root, btn, 'click');
+  const villaSel = root.querySelector('[data-rt-field="propertyId"]');
+  check(villaSel && root.querySelector('[data-rt-field="channel"]') && root.querySelector('[data-rt-field="from"]') && root.querySelector('[data-rt-field="sort"]')
+    && root.querySelector('[data-rt-panel]').getAttribute('aria-expanded') === 'true', 'F3. Panel: villa, kanal, tarih, sıralama tek yerde');
+  villaSel.value = 'p-seyir';
+  fire(root, villaSel, 'change');
+  const chip = root.querySelector('[data-rt-unset="propertyId"]');
+  check(chip && chip.textContent.startsWith('Villa Seyir') && root.byClass('rt-filter-btn__count')[0].textContent === '1',
+    'F4. Etkin filtre kompakt etiket ve düğmede sayı olarak görünür', chip && chip.textContent);
+  check(root.byClass('rt-card').length === 2, 'F5. Filtre uygulanır');
+  fire(root, root.querySelector('[data-rt-unset="propertyId"]'), 'click');
+  check(root.querySelector('[data-rt-unset="propertyId"]') === null && root.byClass('rt-card').length === 3 && saved.propertyId === '',
+    'F6. Etiketten tek dokunuşla filtre kaldırılır');
+  const r2 = new Node('div');
+  UI.mount(r2, { getData: data, isPhone: () => true, storage: { load: () => ({ view: 'list' }), save: () => {} } }).render();
+  check(r2.byClass('rt-card').length === 3, 'F7. Masaüstünde seçilen liste görünümü telefonda kartı bozmaz (ayrı tercih)');
+  const tags = id => root.querySelector('[data-rt-row="' + id + '"]').byClass('rt-stage')[0];
+  check(tags('a').textContent === 'Bugün giriş' && tags('a').classList.contains('rt-stage--arrive'), 'F8. Bugün giriş: metin + renk', tags('a').textContent);
+  check(tags('c').textContent === 'Bugün çıkış' && tags('c').classList.contains('rt-stage--depart'), 'F9. Bugün çıkış: metin + renk', tags('c').textContent);
+  check(tags('b').textContent === 'Yaklaşan · 8 gün' && tags('b').classList.contains('rt-stage--soon'), 'F10. Yaklaşan: kaç gün kaldığı yazar', tags('b').textContent);
 }
 
 console.log('\n== E. Arama, ayrıntı, boş durum ==');
