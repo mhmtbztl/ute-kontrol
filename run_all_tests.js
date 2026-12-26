@@ -332,6 +332,7 @@ const allTestFiles = [
   'phase105_guest_erasure_live_tests.js',
   'phase107_member_permissions_live_tests.js',
   'phase97_income_live_tests.js',
+  'phase139_revenue_recognition_live_tests.js',
   'phase53_staff_boundary_live_tests.js',
   'phase53_staff_boundary_tests.js',
   'phase55_operations_execution_live_tests.js',
