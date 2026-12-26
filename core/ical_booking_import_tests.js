@@ -144,5 +144,18 @@ check(src.rows[0].Kod === I.bookingCodeFor('a1@google.com') && E.autoDetectColum
     'P6. Tahsilatlar rezervasyonlar partiye baglandiktan sonra, yeniden yuklemeden once yazilir');
 }
 
+// --- Gercek takvim notlari (26.12.2026): kurus, tarih, ETS ---
+{
+  const ch = [{ displayName: 'etstur', code: 'ETSTUR' }, { displayName: 'Airbnb', code: 'AIRBNB' }];
+  const n = s => I.parseNote({ summary: s }, ch);
+  const a = n('Airbnb Ali. Brüt 28,495.40 TL. Net 24,078.61 TL');
+  check(a.gross === 28495.4 && a.net === 24078.61 && !a.issues.length, 'N1. "28,495.40" kurusuyla okunur', JSON.stringify(a));
+  check(n('Ali brüt 28.495,40').gross === 28495.4 && n('Ali brüt 28.495').gross === 28495, 'N2. Turk bicimi degismedi');
+  const h = n("Can Bey 5000 TL alındı. 10.000 TL 24 Aralık'ta alınacak. Kalan 39.000 TL girişte ödenecek.");
+  check(h.gross === 54000 && h.due === 49000 && h.payments.length === 1 && !h.issues.length, 'N3. "24 Aralık" tutar sayilmaz', JSON.stringify(h));
+  check(n('Ece ETS Net: 80 Brüt: 44264.88').channel === 'etstur', 'N4. "ETS" etstur kanalidir');
+  check(I.guestFromSummary('Ali Can Hotels.com. brüt 21,383.98 net 17,885.62', '') === 'Ali Can', 'N5. "brüt" ve kanal misafir adina girmez');
+}
+
 console.log(`\nical_booking_import_tests: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

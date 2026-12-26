@@ -8299,7 +8299,7 @@ function renderIcalImportPreview(r, ui) {
       if (x.due) parca.push(`${tl(x.due)} alınacak`);
       return parca.join(', ') || '—';
     };
-    const SINIR = { NEW: 200, UNCLEAR: 200, CHANGED: 200, EXISTING: 30, CANCELLED_IN_LEDGER: 30, BULK_COVERED: 30 };
+    const SINIR = { NEW: 200, UNCLEAR: 200, CHANGED: 200, EXISTING: 30, CANCELLED_IN_LEDGER: 30, BULK_COVERED: 30, DISMISSED: 30 };
     takvim.GROUP_ORDER.forEach(k => {
       const liste = g[k];
       if (!liste.length) return;
@@ -8623,10 +8623,10 @@ async function applyImportedData(opts) {
   if (auto) {
     return { written: basarili.length, failed: basarisiz, paymentsNote: tahsilatNotu, cleaningNote: temizlikUyarisi, undoable: bagKuruldu };
   }
-  // Takvim esitlemesinin ilk aktarimi onizlemeyle onaylandi: bu takvimlerde
-  // otomatik ekleme acilir (phase143).
-  if (pending.calendarFeedIds && pending.calendarFeedIds.length && basarili.length > 0) {
-    await setCalendarFeedsAutoImport(pending.calendarFeedIds, true);
+  // Onayli aktarim otomatik eklemeyi ACMAZ (kullanici 26.12.2026: once sorulsun).
+  if (pending.calendarFeedIds) {
+    updateCalendarReview();
+    renderCalendarSyncSurfaces();
   }
 
   // Ice aktarilan kayitlarin bulundugu SON aya gec.
@@ -8686,11 +8686,11 @@ async function applyImportedData(opts) {
 // uygulanmaz. Yalniz yonetim + satis yazma + defter yazma yetkisi calistirir.
 // =============================================================
 const CALENDAR_SYNC_INTERVAL_MS = 10 * 60 * 1000;
-let calendarSyncState = { tenantId: null, loaded: false, missing: false, feeds: [], review: [], failures: [], running: false, lastRunAt: 0, timer: null };
+let calendarSyncState = { tenantId: null, loaded: false, missing: false, feeds: [], review: [], pending: [], conflicts: [], failures: [], running: false, refreshFails: 0, lastRunAt: 0, timer: null };
 
 // Modul acilista yuklenmez (acilis JS butcesi, L-163): esitleme ya da Ayarlar'daki
 // bolum ilk calistiginda istenir.
-const CALENDAR_SYNC_URL = 'core/calendar_sync.js?v=a42a37dc';
+const CALENDAR_SYNC_URL = 'core/calendar_sync.js?v=025b0c4c';
 let calendarSyncLoading = null;
 function loadCalendarSyncModule() {
   if (getCalendarSync()) return Promise.resolve(true);
@@ -8719,7 +8719,7 @@ function getCalendarSync() {
 function calendarSyncStateFor(tenantId) {
   if (calendarSyncState.tenantId !== tenantId) {
     const timer = calendarSyncState.timer;
-    calendarSyncState = { tenantId, loaded: false, missing: false, feeds: [], review: [], failures: [], running: false, lastRunAt: 0, timer };
+    calendarSyncState = { tenantId, loaded: false, missing: false, feeds: [], review: [], pending: [], conflicts: [], failures: [], running: false, refreshFails: 0, lastRunAt: 0, timer };
   }
   return calendarSyncState;
 }
@@ -8767,16 +8767,54 @@ function buildCalendarAnalysis(feeds) {
   if (!parsed || !parsed.result) return null;
   parsed.calendarFeedIds = list.map(x => x.feed.id);
   const rowsByNum = new Map(kaynak.rows.map((row, i) => [i + 2, row]));
+  CS.applyDismissed(parsed.result, rowsByNum, list.map(x => x.feed));
   const review = CS.reviewItems({
     groups: parsed.result.icalGroups || {},
     rowsByNum,
     feedSources: list.map(x => ({ feed: x.feed, property: x.property, codes: x.src.codes, importFrom: x.src.importFrom })),
     bookings: (appData && appData.bookings) || []
   });
-  return { parsed, review, list };
+  const conflicts = CS.conflictItems({
+    bookings: (appData && appData.bookings) || [], properties: props, today: getTodayStr(), isBulk: isBulkSummaryBooking,
+    feedSources: list.map(x => ({ feed: x.feed, property: x.property, rows: x.src.rows }))
+  });
+  return { parsed, review, conflicts, list };
 }
 
-async function runCalendarAutoSync() {
+/** Bildirim ve "Kontrol et" listesi: etkin takvimlerin HEPSI (otomatik ekleme kapaliyken de). */
+function updateCalendarReview() {
+  const st = calendarSyncStateFor(getActiveTenantId());
+  const a = buildCalendarAnalysis(st.feeds.filter(f => f.is_active !== false));
+  st.pending = a ? a.review.filter(r => r.kind === 'NEW') : [];
+  st.review = a ? a.review.filter(r => r.kind !== 'NEW') : [];
+  st.conflicts = a ? a.conflicts : [];
+}
+
+/** Google'i simdi okutur (sync-calendar-feeds). Islev yoksa/duserse zamanli worker'in son okumasi kullanilir. */
+async function refreshCalendarFeedsNow(tenantId, force) {
+  const st = calendarSyncStateFor(tenantId);
+  if (!supabaseClient.functions || (!force && st.refreshFails >= 2)) return false;
+  try {
+    const { data, error } = await supabaseClient.functions.invoke('sync-calendar-feeds', { body: { tenantId } });
+    if (error || !data) { st.refreshFails++; return false; }
+    st.refreshFails = 0;
+    return true;
+  } catch (e) { st.refreshFails++; return false; }
+}
+
+/** "Simdi esitle" dugmesi: okur, karsilastirir, sonucu soyler; onaysiz kayit yazmaz. */
+async function syncCalendarsNow() {
+  if (!canRunCalendarSync()) { showToast('Takvim eşitleme için yönetim, satış ve finans yazma yetkisi gerekir.', 'error'); return false; }
+  showToast('Takvimler okunuyor…', 'info');
+  const st = calendarSyncStateFor(getActiveTenantId());
+  await runCalendarAutoSync(true);
+  const n = st.pending.length + st.conflicts.length + st.review.length;
+  const sonuc = n ? `${st.pending.length} yeni rezervasyon, ${st.conflicts.length} çakışma, ${st.review.length} kontrol bekleyen kayıt.` : 'LexBnB takvimlerle uyumlu.';
+  showToast(st.refreshFails ? `Google şu an okunamadı; son okunan takvime göre: ${sonuc}` : sonuc, st.refreshFails ? 'info' : 'success');
+  return true;
+}
+
+async function runCalendarAutoSync(force) {
   const tenantId = getActiveTenantId();
   const st = calendarSyncStateFor(tenantId);
   if (st.running || !canRunCalendarSync()) return null;
@@ -8785,8 +8823,10 @@ async function runCalendarAutoSync() {
   try {
     if (!(await loadCalendarSyncModule())) return null;
     if (!(await loadCalendarFeeds())) return null;
+    if (st.feeds.length && await refreshCalendarFeedsNow(tenantId, force) && !(await loadCalendarFeeds())) return null;
+    if (getActiveTenantId() !== tenantId) return null;
     const autoFeeds = st.feeds.filter(f => f.auto_import && f.is_active !== false);
-    let analysis = autoFeeds.length ? buildCalendarAnalysis(autoFeeds) : null;
+    const analysis = autoFeeds.length ? buildCalendarAnalysis(autoFeeds) : null;
     const yeni = analysis ? ((analysis.parsed.result.icalGroups || {}).NEW || []).length : 0;
     if (analysis && yeni > 0) {
       analysis.parsed.fileName = `Takvim eşitleme · ${getTodayStr()}`;
@@ -8796,14 +8836,13 @@ async function runCalendarAutoSync() {
       // ikinci kaydi reddeder: bu bir hata degil, sessiz gecilir.
       st.failures = ((result && result.failed) || []).filter(f => !/23505|duplicate key|uq_|unique/i.test(String(f.mesaj || '')));
       if (result && result.written > 0) {
-        analysis = buildCalendarAnalysis(autoFeeds);
         renderAll();
         if (typeof showToast === 'function') {
           showToast(`Takvimden ${result.written} yeni rezervasyon eklendi.${result.paymentsNote ? ' ' + result.paymentsNote : ''}`, 'success');
         }
       }
     }
-    st.review = analysis ? analysis.review : [];
+    updateCalendarReview();
     st.lastRunAt = Date.now();
     renderCalendarSyncSurfaces();
     return result;
@@ -8834,7 +8873,19 @@ function scheduleCalendarAutoSync() {
   setTimeout(() => { runCalendarAutoSync().catch(() => {}); }, 1500);
 }
 
+/** Bugun ekrani: eksik rezervasyon ve cakisma bildirimi (kullanici 26.12.2026). */
+function renderTodayCalendarNotice() {
+  const el = typeof document === 'undefined' ? null : document.getElementById('todayCalendarNotice');
+  if (!el) return;
+  const st = calendarSyncStateFor(getActiveTenantId());
+  const CS = getCalendarSync();
+  const html = CS && canRunCalendarSync() ? CS.noticeHtml(st) : '';
+  el.hidden = !html;
+  el.innerHTML = html;
+}
+
 function renderCalendarSyncSurfaces() {
+  renderTodayCalendarNotice();
   renderCalendarFeedSettings();
   renderCalendarReviewBanner();
 }
@@ -8845,14 +8896,14 @@ function renderCalendarReviewBanner() {
   const el = document.getElementById('calendarReviewBanner');
   if (!el) return;
   const st = calendarSyncStateFor(getActiveTenantId());
-  const n = st.review.length + st.failures.length;
+  const n = st.pending.length + st.conflicts.length + st.review.length + st.failures.length;
   if (!n || !canManageTenantRole(activeTenant?.role)) { el.hidden = true; el.innerHTML = ''; return; }
   el.hidden = false;
-  el.innerHTML = `<span>Takvim: <strong>${n}</strong> kayıt kontrol bekliyor (değişmiş, eklenemeyen ya da takvimden silinmiş).</span> <button type="button" class="lex-link-inline" data-onclick="goTo('settings:calendars')">Kontrol et</button>`;
+  el.innerHTML = `<span>Takvim: <strong>${n}</strong> kayıt kontrol bekliyor (yeni, çakışan, değişmiş, eklenemeyen ya da takvimden silinmiş).</span> <button type="button" class="lex-link-inline" data-onclick="goTo('settings:calendars')">Kontrol et</button>`;
 }
 
 function calendarReviewKindLabel(kind) {
-  return kind === 'CHANGED' ? 'Takvimde değişmiş' : kind === 'REMOVED' ? 'Takvimden silinmiş' : 'Eklenemedi';
+  return kind === 'NEW' ? 'LexBnB\'de yok' : kind === 'CONFLICT' ? 'Çakışma' : kind === 'CHANGED' ? 'Takvimde değişmiş' : kind === 'REMOVED' ? 'Takvimden silinmiş' : 'Eklenemedi';
 }
 
 function renderCalendarFeedSettings() {
@@ -8886,12 +8937,13 @@ function renderCalendarFeedSettings() {
       <td><label class="calendar-feed-auto"><input type="checkbox" ${f.auto_import ? 'checked' : ''} data-onchange="toggleCalendarFeedAuto(decodeURIComponent('${encodeActionArg(f.id)}'), this.checked)"> Yeni rezervasyonları kendiliğinden ekle</label></td>
       <td style="text-align:right; white-space:nowrap;"><button type="button" class="btn btn-secondary btn-sm" data-onclick="editCalendarFeedUrl(decodeURIComponent('${encodeActionArg(f.id)}'))">Adresi değiştir</button> <button type="button" class="btn btn-secondary btn-sm" data-onclick="removeCalendarFeed(decodeURIComponent('${encodeActionArg(f.id)}'))">Kaldır</button></td></tr>`;
   }).join('');
-  const reviewRows = st.review.map(item => {
+  const reviewList = st.conflicts.concat(st.pending, st.review);
+  const reviewRows = reviewList.map(item => {
     const open = item.bookingId ? `<button type="button" class="btn btn-secondary btn-sm" data-onclick="openBookingDetailsPanel(decodeURIComponent('${encodeActionArg(item.bookingId)}'))">Rezervasyonu aç</button> ` : '';
     const gross = item.gross === null || item.gross === undefined || !Number.isFinite(Number(item.gross)) ? '—' : `₺${Number(item.gross).toLocaleString('tr-TR', { maximumFractionDigits: 2 })}`;
     return `<tr><td>${escapeHtml(calendarReviewKindLabel(item.kind))}</td><td>${escapeHtml(item.villa || '—')}</td><td>${escapeHtml(item.guest || '—')}</td>
       <td>${escapeHtml(`${item.checkIn || '—'} → ${item.checkOut || '—'}`)}</td><td>${escapeHtml(gross)}</td><td>${escapeHtml(item.reason || '')}</td>
-      <td style="text-align:right; white-space:nowrap;">${open}<button type="button" class="btn btn-secondary btn-sm" data-onclick="dismissCalendarReview(decodeURIComponent('${encodeActionArg(item.feedId || '')}'), decodeURIComponent('${encodeActionArg(item.key)}'))">Yoksay</button></td></tr>`;
+      <td style="text-align:right; white-space:nowrap;">${open}${item.feedId ? `<button type="button" class="btn btn-secondary btn-sm" data-onclick="dismissCalendarReview(decodeURIComponent('${encodeActionArg(item.feedId)}'), decodeURIComponent('${encodeActionArg(item.key)}'))">Yoksay</button>` : ''}</td></tr>`;
   }).join('');
   const failRows = st.failures.map(f => `<li>Satır ${escapeHtml(String(f.rowNum))}: ${escapeHtml(kullaniciMesaji(String(f.mesaj || '')))}</li>`).join('');
   const hasFeeds = st.feeds.length > 0;
@@ -8907,7 +8959,8 @@ function renderCalendarFeedSettings() {
     </table></div>
     <div class="calendar-feed-actions">
       <button type="button" class="btn btn-primary btn-sm" data-onclick="previewCalendarFeeds()" ${hasFeeds ? '' : 'disabled'}>Takvimleri önizle ve aktar</button>
-      <span class="sub-text">Önizleme hiçbir şey yazmaz. İlk aktarımı onaylayınca o takvimlerde otomatik ekleme açılır.</span>
+      <button type="button" class="btn btn-secondary btn-sm" data-onclick="syncCalendarsNow()" ${hasFeeds ? '' : 'disabled'}>Şimdi eşitle</button>
+      <span class="sub-text">Önizleme hiçbir şey yazmaz. "Otomatik" kapalıysa yeni rezervasyonlar Bugün ekranında size sorulur.</span>
     </div>
     <details class="calendar-feed-help"><summary>Gizli adres nerede?</summary>
       <ol class="sub-text">
@@ -8916,7 +8969,7 @@ function renderCalendarFeedSettings() {
         <li>Bu adres bir anahtardır: bilen herkes takvimi okuyabilir. Paylaşmayın; sızarsa aynı yerden sıfırlayıp yenisini buraya yapıştırın.</li>
       </ol>
     </details>
-    <h3 class="calendar-review-title">Kontrol et${st.review.length ? ` (${st.review.length})` : ''}</h3>
+    <h3 class="calendar-review-title">Kontrol et${reviewList.length ? ` (${reviewList.length})` : ''}</h3>
     ${failRows ? `<p class="sub-text">Son eşitlemede yazılamayan kayıtlar:</p><ul class="sub-text">${failRows}</ul>` : ''}
     ${reviewRows
       ? `<p class="sub-text">Bunlar kendiliğinden değiştirilmez. Rezervasyonu açıp düzeltin ya da iptal edin; gerekmiyorsa yoksayın.</p>
@@ -8932,8 +8985,7 @@ async function ensureCalendarFeedsLoaded() {
   if (st.loaded || st.missing) { renderCalendarFeedSettings(); return; }
   await loadCalendarFeeds();
   if (st.loaded) {
-    const a = buildCalendarAnalysis(st.feeds.filter(f => f.auto_import && f.is_active !== false));
-    st.review = a ? a.review : [];
+    updateCalendarReview();
   }
   renderCalendarSyncSurfaces();
 }
@@ -8962,7 +9014,7 @@ async function saveCalendarFeed(propertyId) {
   }
   await loadCalendarFeeds();
   renderCalendarSyncSurfaces();
-  showToast('Takvim kaydedildi. Birkaç dakika içinde okunur; sonra "Takvimleri önizle ve aktar" ile ilk aktarımı yapın.', 'success');
+  showToast('Takvim kaydedildi. Okununca yeni rezervasyonlar Bugün ekranında size sorulur.', 'success');
   return true;
 }
 
@@ -8978,21 +9030,9 @@ async function updateCalendarFeedRow(feedId, patch, okMessage) {
     return false;
   }
   await loadCalendarFeeds();
-  const st = calendarSyncStateFor(tenantId);
-  const a = buildCalendarAnalysis(st.feeds.filter(f => f.auto_import && f.is_active !== false));
-  st.review = a ? a.review : [];
+  updateCalendarReview();
   renderCalendarSyncSurfaces();
   if (okMessage) showToast(okMessage, 'success');
-  return true;
-}
-
-async function setCalendarFeedsAutoImport(feedIds, on) {
-  const tenantId = getActiveTenantId();
-  if (!supabaseClient || !feedIds || !feedIds.length) return false;
-  const { error } = await supabaseClient.from('calendar_feeds').update({ auto_import: !!on }).in('id', feedIds).eq('tenant_id', tenantId);
-  if (error) { console.warn('Otomatik ekleme açılamadı:', error.message); return false; }
-  await loadCalendarFeeds();
-  renderCalendarSyncSurfaces();
   return true;
 }
 
@@ -9020,9 +9060,7 @@ async function removeCalendarFeed(feedId) {
   const { data, error } = await supabaseClient.from('calendar_feeds').delete().eq('id', feedId).eq('tenant_id', tenantId).select('id');
   if (error || !data || !data.length) { showToast('Takvim kaldırılamadı: ' + kullaniciMesaji(error ? error.message : 'kayıt bulunamadı'), 'error'); return false; }
   await loadCalendarFeeds();
-  const st = calendarSyncStateFor(tenantId);
-  const a = buildCalendarAnalysis(st.feeds.filter(f => f.auto_import && f.is_active !== false));
-  st.review = a ? a.review : [];
+  updateCalendarReview();
   renderCalendarSyncSurfaces();
   showToast('Takvim kaldırıldı.', 'success');
   return true;
@@ -9038,9 +9076,7 @@ async function saveCalendarImportFrom() {
   const { error } = await supabaseClient.from('calendar_feeds').update({ import_from: value }).eq('tenant_id', tenantId);
   if (error) { showToast('Tarih kaydedilemedi: ' + kullaniciMesaji(error.message), 'error'); return false; }
   await loadCalendarFeeds();
-  const st = calendarSyncStateFor(tenantId);
-  const a = buildCalendarAnalysis(st.feeds.filter(f => f.auto_import && f.is_active !== false));
-  st.review = a ? a.review : [];
+  updateCalendarReview();
   renderCalendarSyncSurfaces();
   showToast(`Başlangıç ${value}: bundan önce girişi olan rezervasyonlar alınmayacak.`, 'success');
   return true;

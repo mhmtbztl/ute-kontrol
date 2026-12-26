@@ -313,6 +313,14 @@ ekranda maskeli (`maskFeedUrl`). `core/calendar_sync.js` açılışta yüklenmez
 `phase143_calendar_feeds_live_tests` 17/17, `npm run test:browser:calsync` (1280 + 390 px, 29 kontrol). **Sıra: önce göç, sonra kod** (kod göçsüz
 kırılmaz ama worker her turda düşer). phase143 test projesine ve 21 Aralık 2026'da kullanıcı tarafından üretime uygulandı; üretimde doğrulandı (`production:readiness` BAŞARILI, `schema_migrations` 143, anon `calendar_feeds` → `401 42501`). Paket: `docs/PHASE143_DEPLOY_PACKAGE.md`.
 
+**Takvim bildirimi (kullanıcı 26.12.2026: "uyarsın, ekleyelim mi diye … çakışmaları kontrol etsin").** Onaylı aktarım `auto_import`'u artık **açmaz**.
+Girişte ve 10 dakikada bir etkin takvimlerin **hepsi** karşılaştırılır (`updateCalendarReview`); Bugün'ün üstünde (`#todayCalendarNotice`,
+`CalendarSync.noticeHtml`) LexBnB'de olmayan rezervasyonlar "Ekleyelim mi?", çakışmalar ve soru bekleyenler görünür. Düğme bugünkü önizlemeyi açar,
+onaysız yazılmaz. Çakışma (`conflictItems`): aynı mülkte örtüşen geceler, LexBnB × LexBnB ve takvim × takvim; çıkış günü girişle çakışmaz. "Yoksay"
+denen yeni etkinlik (`N:`) önizlemede de eklenmez (`DISMISSED`). **Şimdi okuma:** Edge Function `sync-calendar-feeds` (kullanıcı oturumu + RLS; yalnız
+`calendar_feeds` yazar); GitHub zamanlayıcısı 4–8 saat gecikebildiği için eklendi, worker yedektir. İşlev yayında değilse istemci son okunan takvimi
+kullanır. Not okuyucu: "28,495.40" kuruşuyla okunur, "24 Aralık" tutar değildir, "ETS" = etstur; 1 TL altı fark "değişmiş" sayılmaz. Göç yok.
+
 **Dövizli rezervasyon, Aşama 1 (kullanıcı 16.12.2026, phase133 + phase135).** Defter **TL kalır**: rezervasyonun TL tutarları
 bugünkü alanlardadır (ciro, kâr, hedef, ay kapanışı, Analiz değişmez). Formda para birimi (TRY/EUR/USD/GBP) ve kur seçilir; kur
 **uydurulmaz** (boşsa kayıt durur; TCMB kuru Aşama 2'de kendiliğinden gelir). Kayıtta form girdisi kurla TL'ye çevrilir (`BookingFx.scaleFinanceInput`;

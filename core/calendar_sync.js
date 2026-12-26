@@ -69,7 +69,8 @@
 
   function reviewKey(item) {
     if (item.kind === 'REMOVED') return `R:${item.code}:${item.checkIn}:${item.checkOut}`;
-    return `${item.kind === 'CHANGED' ? 'C' : 'U'}:${item.code || ''}:${item.checkIn || ''}:${item.checkOut || ''}:${item.gross === null || item.gross === undefined ? '' : item.gross}`;
+    if (item.kind === 'CONFLICT') return `X:${item.pair}`;
+    return `${item.kind === 'CHANGED' ? 'C' : item.kind === 'NEW' ? 'N' : 'U'}:${item.code || ''}:${item.checkIn || ''}:${item.checkOut || ''}:${item.gross === null || item.gross === undefined ? '' : item.gross}`;
   }
 
   /**
@@ -93,7 +94,7 @@
       if (d && d.has(item.key)) return;
       out.push(item);
     };
-    ['CHANGED', 'UNCLEAR'].forEach(kind => {
+    ['NEW', 'CHANGED', 'UNCLEAR'].forEach(kind => {
       ((groups && groups[kind]) || []).forEach(x => {
         const raw = rowsByNum && rowsByNum.get(x.rowNum);
         push({
@@ -124,6 +125,114 @@
     return out.sort((a, b) => String(a.checkIn).localeCompare(String(b.checkIn)));
   }
 
+  /**
+   * Kullanicinin "Yoksay" dedigi yeni etkinlik eklenmez: NEW grubundan DISMISSED'e
+   * tasinir ve satiri icalSkip olur (onizleme ve otomatik ekleme ayni kurali gorur).
+   */
+  function applyDismissed(result, rowsByNum, feeds) {
+    const g = result && result.icalGroups;
+    if (!g || !g.NEW) return;
+    const dismissed = new Map((feeds || []).map(f => [f.id, new Set(Array.isArray(f.dismissed_reviews) ? f.dismissed_reviews : [])]));
+    const out = [];
+    g.NEW = g.NEW.filter(x => {
+      const raw = rowsByNum.get(x.rowNum);
+      const d = raw && raw.__ical && dismissed.get(raw.__ical.feedId);
+      if (!d || !d.has(reviewKey({ kind: 'NEW', code: raw.Kod, checkIn: x.checkIn, checkOut: x.checkOut, gross: x.gross }))) return true;
+      out.push(x);
+      return false;
+    });
+    g.DISMISSED = (g.DISMISSED || []).concat(out);
+    const skip = new Set(out.map(x => x.rowNum));
+    (result.validatedRows || []).forEach(v => { if (skip.has(v.rowNum)) { v.icalSkip = true; v.icalGroup = 'DISMISSED'; } });
+  }
+
+  /**
+   * Rezervasyon cakismalari (kullanici 26.12.2026): ayni mulkte geceleri ortusen iki
+   * kayit. LexBnB'deki aktif rezervasyonlar kendi aralarinda, takvim etkinlikleri kendi
+   * aralarinda karsilastirilir; ikisi de LexBnB'deyse yalniz bir kez yazilir. Cikis gunu
+   * baska girisle ayni olabilir. Bitmis konaklama listelenmez.
+   */
+  function conflictItems({ bookings, feedSources, properties, today, isBulk }) {
+    const out = [], seen = new Set();
+    const nameOf = new Map((properties || []).map(p => [p.id, p.name]));
+    const feedOf = new Map((feedSources || []).map(fs => [fs.property.id, fs.feed]));
+    const pairs = list => {
+      const s = list.slice().sort((a, b) => a.checkIn.localeCompare(b.checkIn));
+      const r = [];
+      for (let i = 0; i < s.length; i++) for (let j = i + 1; j < s.length && s[j].checkIn < s[i].checkOut; j++) r.push([s[i], s[j]]);
+      return r;
+    };
+    const live = x => isIsoDate(x.checkIn) && isIsoDate(x.checkOut) && x.checkOut > x.checkIn && x.checkOut > today;
+    const add = (propId, a, b) => {
+      const feed = feedOf.get(propId);
+      const pair = [a, b].map(x => `${x.ref}:${x.checkIn}:${x.checkOut}`).sort().join('|');
+      const key = `X:${pair}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      if (feed && Array.isArray(feed.dismissed_reviews) && feed.dismissed_reviews.includes(key)) return;
+      out.push({
+        kind: 'CONFLICT', key, pair, feedId: feed ? feed.id : '', villa: nameOf.get(propId) || '', guest: `${a.guest || '—'} / ${b.guest || '—'}`,
+        checkIn: b.checkIn, checkOut: a.checkOut < b.checkOut ? a.checkOut : b.checkOut, gross: null, bookingId: a.bookingId || b.bookingId || null,
+        reason: `Aynı geceler iki kayıtta: ${a.guest || '—'} (${a.checkIn} → ${a.checkOut}) ve ${b.guest || '—'} (${b.checkIn} → ${b.checkOut}).`
+      });
+    };
+    const byProp = new Map();
+    (bookings || []).forEach(b => {
+      if (String(b.status || '').toUpperCase() === 'CANCELLED' || (typeof isBulk === 'function' && isBulk(b))) return;
+      const x = {
+        checkIn: String(b.checkIn || b.check_in || '').slice(0, 10), checkOut: String(b.checkOut || b.check_out || '').slice(0, 10),
+        guest: b.guest || b.guest_name || '', bookingId: b.id, code: String(b.bookingCode || b.code || b.booking_code || '')
+      };
+      x.ref = x.code || String(b.id);
+      const propId = b.propertyId || b.property_id;
+      if (!propId || !live(x)) return;
+      if (!byProp.has(propId)) byProp.set(propId, []);
+      byProp.get(propId).push(x);
+    });
+    byProp.forEach((list, propId) => pairs(list).forEach(([a, b]) => add(propId, a, b)));
+    (feedSources || []).forEach(fs => {
+      const ledger = byProp.get(fs.property.id) || [];
+      const list = (fs.rows || []).map(r => {
+        const x = { checkIn: r['Giriş Tarihi'], checkOut: r['Çıkış Tarihi'], guest: r['Misafir Adı'], ref: r.Kod };
+        const m = ledger.find(b => b.code === r.Kod) || ledger.find(b => b.checkIn === x.checkIn && b.checkOut === x.checkOut);
+        x.bookingId = m ? m.bookingId : null;
+        return x;
+      }).filter(live);
+      pairs(list).forEach(([a, b]) => {
+        if (a.bookingId && b.bookingId && a.bookingId !== b.bookingId) return; // LexBnB ciftinde zaten var
+        add(fs.property.id, a, b);
+      });
+    });
+    return out.sort((a, b) => a.checkIn.localeCompare(b.checkIn));
+  }
+
+  function escapeHtml(s) {
+    return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  const MONTHS = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
+  function shortDate(iso) { return isIsoDate(iso) ? `${+iso.slice(8, 10)} ${MONTHS[+iso.slice(5, 7) - 1]}` : '—'; }
+
+  /** Bugun ekraninin takvim bildirimi. Bos metin = soylenecek bir sey yok. */
+  function noticeHtml({ pending, conflicts, review }) {
+    const LIMIT = 5;
+    const more = n => (n > LIMIT ? `<li>ve ${n - LIMIT} kayıt daha</li>` : '');
+    const parts = [];
+    if (pending.length) {
+      parts.push(`<p class="calendar-notice__title">Takvimde olup LexBnB'de olmayan ${pending.length} rezervasyon var. Ekleyelim mi?</p>
+        <ul>${pending.slice(0, LIMIT).map(x => `<li>${escapeHtml(x.villa)} · ${escapeHtml(x.guest || '—')} · ${escapeHtml(shortDate(x.checkIn))} – ${escapeHtml(shortDate(x.checkOut))}${Number(x.gross) > 0 ? ' · ' + escapeHtml(Number(x.gross).toLocaleString('tr-TR', { maximumFractionDigits: 2 })) + ' TL' : ''}</li>`).join('')}${more(pending.length)}</ul>
+        <button type="button" class="btn btn-primary btn-sm" data-onclick="previewCalendarFeeds()">Listeyi gör ve ekle</button>`);
+    }
+    if (conflicts.length) {
+      parts.push(`<p class="calendar-notice__title calendar-notice__title--conflict">${conflicts.length} rezervasyon çakışması var</p>
+        <ul>${conflicts.slice(0, LIMIT).map(x => `<li>${escapeHtml(x.villa)} · ${escapeHtml(x.guest)} · ortak geceler ${escapeHtml(shortDate(x.checkIn))} – ${escapeHtml(shortDate(x.checkOut))}</li>`).join('')}${more(conflicts.length)}</ul>`);
+    }
+    if (review.length) parts.push(`<p>${review.length} takvim kaydı size soruyor: tutarı ya da tarihi anlaşılmadı, değişti veya takvimden silindi.</p>`);
+    if (!parts.length) return '';
+    if (conflicts.length || review.length) parts.push(`<button type="button" class="btn btn-secondary btn-sm" data-onclick="goTo('settings:calendars')">Kontrol et</button>`);
+    return parts.join('');
+  }
+
   /** Takvimin okunma durumu, kullanicinin dilinde. */
   function feedStatus(feed, nowMs) {
     if (!feed) return { level: 'none', text: '' };
@@ -136,7 +245,7 @@
     return { level: 'ok', text: `Son okuma ${when}` };
   }
 
-  const api = { FEED_URL_RE, normalizeFeedUrl, isFeedUrl, maskFeedUrl, feedSource, readableFeeds, reviewItems, reviewKey, feedStatus };
+  const api = { FEED_URL_RE, normalizeFeedUrl, isFeedUrl, maskFeedUrl, feedSource, readableFeeds, reviewItems, reviewKey, applyDismissed, conflictItems, noticeHtml, feedStatus };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.CalendarSync = api;
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null));

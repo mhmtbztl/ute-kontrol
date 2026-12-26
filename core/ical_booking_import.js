@@ -193,7 +193,10 @@
       .replace(/(?<![\d.,])0?5\d{2}(?:[\s.-]?\d){7}(?![\d])/g, ' ');
   }
 
-  const NUM = '(\\d{1,3}(?:[.,]\\d{3})+(?:,\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)';
+  // Iki yazim da taninir: "28.495,40" ve OTA'nin "28,495.40" bicimi (kurus dusmez).
+  const NUM = '(\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)';
+  // "24 Aralık'ta" bir tarihtir, tutar degil.
+  const DAY_MONTH_RE = /(?<![\d.,])(?:[12]?\d|3[01])\s+(?:ocak|şubat|mart|nisan|may[ıi]s|haziran|temmuz|a[ğg]ustos|eyl[üu]l|ekim|kas[ıi]m|aral[ıi]k)(?:['’]?[a-zçğıöşü]*)/giu;
   const AMOUNT_RE = new RegExp(`(₺|€|\\$|£)?\\s*${NUM}\\s*(bin|k(?![a-zçğıöşü]))?\\s*(tl|try|₺|€|eur|euro|usd|\\$)?(?![\\d])`, 'giu');
 
   function currencyOf(sym, unit) {
@@ -244,7 +247,7 @@
    */
   function parseNote(ev, channels) {
     const raw = [ev.summary, ev.description].filter(Boolean).join(' \n ');
-    const text = stripPhones(raw);
+    const text = stripPhones(raw).replace(DAY_MONTH_RE, ' ');
     const low = lower(text);
     const issues = [];
     const amounts = amountsIn(text);
@@ -282,7 +285,8 @@
 
     let channelHint = '';
     CHANNEL_WORDS.forEach(c => { if (!channelHint && c.re.test(text)) channelHint = c.name; });
-    const catalogChannel = findChannel(text, channels);
+    // Notta "ETS", katalogda "etstur" yazar: ayni kanal.
+    const catalogChannel = findChannel(text, channels) || (channelHint === 'ETS' ? findChannel('etstur', channels) : '');
 
     const paid = payments.reduce((s, p) => s + p.amount, 0);
     if (gross === null && net === null) {
@@ -317,11 +321,11 @@
       const name = parts.find(nonChannel);
       if (name) s = name;
     }
-    const cut = s.search(/(₺|€|\d|br[üu]t\s*:|net\s*:|fatura|bize gel)/i);
+    const cut = s.search(/(₺|€|\d|br[üu]t(?![a-zçğıöşü])|net\s*:|fatura|bize gel)/i);
     if (cut >= 0) s = s.slice(0, cut);
     CHANNEL_WORDS.forEach(c => { s = s.replace(c.re, ' '); });
     if (channelName) s = s.replace(new RegExp(channelName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), ' ');
-    s = s.replace(/\b(sm|dm|tur)\b\.?/ig, ' ');
+    s = s.replace(/\b(sm|dm|tur)\b\.?/ig, ' ').replace(/\bhotels\.com\b/ig, ' ').replace(/^\s*misafir\s+/i, '');
     return s.replace(/\s{2,}/g, ' ').replace(/^[\s\-–|,:.]+|[\s\-–|,:.]+$/g, '').trim();
   }
 
@@ -436,7 +440,7 @@
 
     const byCode = code && list.find(b => b.code === code);
     if (byCode) {
-      const amountDiffers = item.gross !== null && item.gross !== undefined && Math.abs(byCode.gross - item.gross) > 0.009;
+      const amountDiffers = item.gross !== null && item.gross !== undefined && Math.abs(byCode.gross - item.gross) >= 1; // kurus farki degisiklik sayilmaz
       if (byCode.propertyId === item.propertyId && same(byCode) && !amountDiffers) return { group: 'EXISTING', match: byCode.raw, reason: 'Bu takvim etkinliği daha önce aktarıldı.' };
       return { group: 'CHANGED', match: byCode.raw, reason: `Takvimde değişmiş; LexBnB'deki kayıt: ${describe(byCode)}.` };
     }
@@ -467,14 +471,15 @@
     return hits.length === 1 ? hits[0] : null;
   }
 
-  const GROUP_ORDER = ['NEW', 'UNCLEAR', 'CHANGED', 'EXISTING', 'CANCELLED_IN_LEDGER', 'BULK_COVERED'];
+  const GROUP_ORDER = ['NEW', 'UNCLEAR', 'CHANGED', 'EXISTING', 'CANCELLED_IN_LEDGER', 'BULK_COVERED', 'DISMISSED'];
   const GROUP_LABEL = {
     NEW: 'Yeni — eklenecek',
     UNCLEAR: 'Belirsiz — eklenmeyecek',
     CHANGED: 'Değişmiş — LexBnB\'de düzeltin',
     EXISTING: 'LexBnB\'de zaten var',
     CANCELLED_IN_LEDGER: 'LexBnB\'de iptal edilmiş',
-    BULK_COVERED: 'Toplu aylık özette var'
+    BULK_COVERED: 'Toplu aylık özette var',
+    DISMISSED: 'Yoksaydığınız — eklenmeyecek'
   };
 
   /**
