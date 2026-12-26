@@ -2466,7 +2466,10 @@ async function closeMonthlyPeriod(year, month, { reload = true } = {}) {
     expenses: currentAppData?.expenses || [],
     properties: Object.values(currentAppData?.villas || {}),
     targets: currentAppData?.targets || [],
-    maintenances: currentAppData?.maintenance || []
+    maintenances: currentAppData?.maintenance || [],
+    // Sunucu kapanisi (phase139) ayni yontemle hesaplar; istemci farkli
+    // hesaplarsa client_matches_server yanlis "fark var" derdi.
+    recognition: revenueRecognitionSetting()
   }) : { financial: {}, operations: {}, targets: {}, reconciliation: {} };
 
   const snapshot = {
@@ -4331,7 +4334,7 @@ function buildCurrentPageReport(page) {
     if (!property) throw new Error('Rapor için bir mülk seçin.');
     const range = propertyReportOptions.start && propertyReportOptions.end
       ? { start: propertyReportOptions.start, end: propertyReportOptions.end } : null;
-    const ledger = PropertyProfileEngine.buildPropertyReport({ property, range, bookings: appData.bookings || [], expenses: appData.expenses || [], cleaningTasks: appData.cleaningTasks || [] });
+    const ledger = PropertyProfileEngine.buildPropertyReport({ property, range, recognition: revenueRecognitionSetting(), bookings: appData.bookings || [], expenses: appData.expenses || [], cleaningTasks: appData.cleaningTasks || [] });
     // Varsayilan kapsam profil "Gecmis" ile aynidir: tum zamanlar; baslik
     // filtre donemini yazmaz (L-146c). Kullanici aralik secerse rapor o
     // araliktir (L-181). Serbest aralikta kapanis istisnasi yok.
@@ -4794,7 +4797,20 @@ function isBookingInFilter(b) {
   // Geceler [checkIn, checkOut-1] araligidir; checkOut cikis gunu, gece degil.
   const range = getFilterDateRange();
   if (!range || !bIn) return false;
-  return bIn <= range.end && bOut > range.start;
+  if (bIn <= range.end && bOut > range.start) return true;
+  // Ciro yontemi cikis tarihine goreyse (phase139) gecesi bu donemde olmayan
+  // ama cikisi bu donemde olan rezervasyonun geliri bu doneme yazilir.
+  return revenueRecognitionSetting().method === 'CHECKOUT' && bOut >= range.start && bOut <= range.end;
+}
+
+/**
+ * Isletmenin ciro yontemi (phase139, tenant_settings 'revenue_recognition').
+ * Ayar yoksa ya da bozuksa NIGHTLY: bugunku gece bazinda tahakkuk.
+ */
+function revenueRecognitionSetting() {
+  const ham = (typeof appData !== 'undefined' && appData && appData.tenantSettings)
+    ? appData.tenantSettings.revenue_recognition : null;
+  return getLedgerContract().normalizeRecognition(ham);
 }
 
 /**
@@ -4814,6 +4830,27 @@ function isBookingInFilter(b) {
  * @returns {{nights:number, total:number, ratio:number}}
  */
 function getBookingFilterShare(b) {
+  const rec = revenueRecognitionSetting();
+  const ci = b && (b.checkIn || b.check_in);
+  const co = b && (b.checkOut || b.check_out);
+  const aralik = rec.method === 'CHECKOUT' && ci && co ? getFilterDateRange() : null;
+  if (!aralik) return getBookingFilterNightShare(b);
+  return getLedgerContract().recognizedShareInRange(b, aralik.start, aralik.end, rec);
+}
+
+/** Finans'ta ciro yontemi notu: yalniz cikis tarihine gore yontemde gorunur. */
+function renderFinanceRevenueMethodNote() {
+  const el = typeof document !== 'undefined' ? document.getElementById('finRevenueMethodNote') : null;
+  if (!el) return;
+  const r = revenueRecognitionSetting();
+  el.hidden = r.method !== 'CHECKOUT';
+  el.textContent = r.method === 'CHECKOUT'
+    ? `Ciro yöntemi: ${getLedgerContract().recognitionLabel(r)}. Doluluk ve RevPAR gece bazındadır.`
+    : '';
+}
+
+/** Rezervasyonun secili doneme dusen FIZIKSEL gece payi (doluluk, RevPAR). */
+function getBookingFilterNightShare(b) {
   const bos = { nights: 0, total: 0, ratio: 0 };
   if (!b) return bos;
   const ci = b.checkIn || b.check_in;
@@ -4876,6 +4913,7 @@ function computeFilterLedger() {
     cleaningTasks: appData.cleaningTasks || [],
     bookingInScope: isBookingInFilter,
     bookingShare: getBookingFilterShare,
+    occupancyShare: getBookingFilterNightShare,
     expenseInScope: isExpenseInFilter,
     taskInScope: t => taskMatchesVilla(t, villa) && isDateInFilter(t.date)
   });
@@ -4897,7 +4935,8 @@ function computeRangeLedger(start, end, villa) {
     incomes: appData.incomeEntries || [],
     cleaningTasks: appData.cleaningTasks || [],
     bookingInScope: b => v === 'ALL' || b.villa === v || (!!propId && b.propertyId === propId),
-    bookingShare: b => L.nightShareInRange(b, start, end),
+    bookingShare: b => L.recognizedShareInRange(b, start, end, revenueRecognitionSetting()),
+    occupancyShare: b => L.nightShareInRange(b, start, end),
     expenseInScope: e => (v === 'ALL' || e.villa === v)
       && tarihIcinde(e.date || e.expense_date || ((e.monthKey || e.month) ? (e.monthKey || e.month) + '-15' : '')),
     taskInScope: t => taskMatchesVilla(t, v) && tarihIcinde(t.date)
@@ -4918,7 +4957,8 @@ function computeMonthLedger(monthKey, villa) {
     incomes: appData.incomeEntries || [],
     cleaningTasks: appData.cleaningTasks || [],
     bookingInScope: b => v === 'ALL' || b.villa === v || (!!propId && b.propertyId === propId),
-    bookingShare: b => L.nightShareInRange(b, r.start, r.end),
+    bookingShare: b => L.recognizedShareInRange(b, r.start, r.end, revenueRecognitionSetting()),
+    occupancyShare: b => L.nightShareInRange(b, r.start, r.end),
     expenseInScope: e => (v === 'ALL' || e.villa === v)
       && tarihIcinde(e.date || e.expense_date || (e.month ? e.month + '-15' : '')),
     taskInScope: t => taskMatchesVilla(t, v) && tarihIcinde(t.date)
@@ -5602,19 +5642,24 @@ function renderFinanceModule() {
   appData.bookings.forEach(b => {
     if (b.status === 'CANCELLED' || !isBookingInFilter(b)) return;
     // USALI tahakkuk: aylari kesen rezervasyonun yalnizca bu doneme dusen payi.
+    // Gelir ciro yontemine gore (phase139); doluluk ve RevPAR fiziksel gecelerden.
     const pay = getBookingFilterShare(b);
-    if (pay.nights === 0 && pay.ratio === 0) return;
+    const gece = getBookingFilterNightShare(b);
+    if (pay.nights === 0 && pay.ratio === 0 && gece.nights === 0 && gece.ratio === 0) return;
     const amounts = getLedgerContract().bookingAmounts(b);
     const bNet = (amounts.gross - amounts.discount) * pay.ratio;
     const bRoom = (amounts.gross - amounts.cleanFee - amounts.discount) * pay.ratio;
-    const bNights = pay.nights;
 
     if (propStats[b.villa]) {
       // Mulk "cirosu" da net konaklama geliri; toplam gelir ayrica tutulur.
-      propStats[b.villa].revenue += bRoom;
-      propStats[b.villa].totalIncome = (propStats[b.villa].totalIncome || 0) + bNet;
-      propStats[b.villa].roomRevenue = (propStats[b.villa].roomRevenue || 0) + bRoom;
-      propStats[b.villa].nights += bNights;
+      const s = propStats[b.villa];
+      s.revenue += bRoom;
+      s.totalIncome = (s.totalIncome || 0) + bNet;
+      s.roomRevenue = (s.roomRevenue || 0) + bRoom;
+      s.recognizedNights = (s.recognizedNights || 0) + pay.nights;
+      s.nights += gece.nights;
+      s.occupiedRoomRevenue = (s.occupiedRoomRevenue || 0)
+        + (amounts.gross - amounts.cleanFee - amounts.discount - amounts.ota) * gece.ratio;
     }
   });
 
@@ -5626,7 +5671,8 @@ function renderFinanceModule() {
   {
     ciro = ledger.netRoomRevenue;
     totalRevenue = ledger.totalRevenue;
-    totalSoldNights = ledger.soldNights;
+    // Satilan gece fizikseldir (doluluk); ADR yonteme gore tanınan gecelerden (ledger.adr).
+    totalSoldNights = ledger.occupiedNights;
     // ADR = Net Oda Geliri / satilan gece (K-04). Satilan gece yoksa bilinmiyor.
     avgRevPerNight = ledger.adr === null ? null : Math.round(ledger.adr);
 
@@ -5649,13 +5695,14 @@ function renderFinanceModule() {
     Object.keys(propStats).forEach(vKey => {
       const s = propStats[vKey];
       const payda = kapasite(vKey);
-      s.adr = s.nights > 0 ? Math.round((s.roomRevenue || 0) / s.nights) : 0;
+      const tanGece = s.recognizedNights || 0;
+      s.adr = tanGece > 0 ? Math.round((s.roomRevenue || 0) / tanGece) : 0;
       s.share = ciro > 0 ? Number(((s.revenue / ciro) * 100).toFixed(1)) : 0;
       // Kapasite yoksa (mulk o donemde faaliyette degil) doluluk OLCULEMEZ:
       // null tasinir, ekranda "—". 0 yazmak "hic satilmadi" demek olurdu.
       s.availableNights = payda;
       s.occupancy = payda > 0 ? Number(((s.nights / payda) * 100).toFixed(1)) : null;
-      s.revpar = payda > 0 ? Math.round((s.roomRevenue || 0) / payda) : null;
+      s.revpar = payda > 0 ? Math.round((s.occupiedRoomRevenue || 0) / payda) : null;
     });
 
     // Mulk filtresi defterin kendisinde (isBookingInFilter); toplamlar
@@ -5743,6 +5790,7 @@ function renderFinanceModule() {
   setEl('finExpenseRatio', karOlculemez ? 'Bu dönem için gider kaydı yok' : `Toplam gelirin %${expenseRatio.toFixed(1)}'i`);
 
   setEl('finSoldNights', `${totalSoldNights} gece`);
+  renderFinanceRevenueMethodNote();
   setEl('finAvgRevPerNight', avgRevPerNight === null ? 'ADR: — (satılan gece yok)' : `ADR ${avgRevPerNight.toLocaleString('tr-TR')} TL (net oda geliri / satılan gece)`);
   renderFinanceOccupancyCard();
   renderFinanceTargetLines(hasTarget ? Number(targetRev) : null);
@@ -6760,6 +6808,281 @@ async function saveCustomIncomeCategories(liste) {
   appData.tenantSettings.income_categories = liste;
   renderSettingsIncomeCategories();
   renderIncomeCategoryOptions();
+}
+
+// -------------------------------------------------------------
+// CIRO YONTEMI (phase139, kullanici 18.12.2026)
+// -------------------------------------------------------------
+// Gece bazinda (varsayilan) ya da cikis tarihine gore. Yalniz sahip degistirir.
+// Baslangic: "bastan itibaren" (kapali aylar yeniden acilip yeni yontemle kapatilir)
+// ya da "belli bir aydan itibaren" (en erken: son kapali aydan sonraki ay; once
+// kalan geceler gece bazinda kalir, cift sayim yok). Sunucu ayni kurali tetikleyiciyle
+// dogrular (REVENUE_RECOGNITION_CLOSED_PERIOD) ve kapanisi ayni yontemle hesaplar.
+let revenueMethodDraft = null;
+let revenueMethodResults = [];
+
+function addMonthsToKey(monthKey, n) {
+  const [y, m] = String(monthKey).split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + n, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function closedMonthKeys() {
+  return (appData?.closedPeriods || [])
+    .filter(cp => cp && cp.status === 'CLOSED')
+    .map(cp => `${cp.year}-${String(cp.month).padStart(2, '0')}`)
+    .sort();
+}
+
+/** Belli bir aydan baslatmada secilebilecek en erken ay: son kapali aydan sonraki ay. */
+function revenueMethodEarliestFrom() {
+  const kapali = closedMonthKeys();
+  if (kapali.length) return addMonthsToKey(kapali[kapali.length - 1], 1);
+  const aylar = (typeof ALL_FINANCIAL_MONTHS !== 'undefined' && Array.isArray(ALL_FINANCIAL_MONTHS) && ALL_FINANCIAL_MONTHS.length)
+    ? [...ALL_FINANCIAL_MONTHS].sort() : [];
+  return aylar[0] || getCurrentMonthKey();
+}
+
+/** Ayarin etkiledigi ilk ay (sunucudaki fn_revenue_recognition_effect_start ile ayni). */
+function revenueMethodEffectStart(rec) {
+  const r = getLedgerContract().normalizeRecognition(rec);
+  if (r.method !== 'CHECKOUT') return null; // hicbir ay degismez
+  return r.from ? r.from.slice(0, 7) : '0000-00';
+}
+
+/** Yontem degisince rakami degisecek kapali aylar. */
+function revenueMethodAffectedClosedMonths(oldRec, newRec) {
+  const a = getLedgerContract().normalizeRecognition(oldRec);
+  const b = getLedgerContract().normalizeRecognition(newRec);
+  if (a.method === b.method && a.from === b.from) return [];
+  const baslar = [revenueMethodEffectStart(a), revenueMethodEffectStart(b)].filter(v => v !== null);
+  if (!baslar.length) return [];
+  const ilk = baslar.sort()[0];
+  return closedMonthKeys().filter(ym => ym >= ilk);
+}
+
+function revenueMethodDraftValue() {
+  const d = revenueMethodDraft || {};
+  if (d.method !== 'CHECKOUT') return { method: 'NIGHTLY', from: null };
+  return { method: 'CHECKOUT', from: d.startMode === 'FROM' && d.from ? `${d.from}-01` : null };
+}
+
+/** Bir ayin net konaklama cirosu, verilen yontemle (onizleme; deftere yazmaz). */
+function revenueMethodMonthRevenue(monthKey, rec) {
+  const L = getLedgerContract();
+  const r = L.monthRange(monthKey);
+  if (!r) return 0;
+  return L.computePeriodLedger({
+    bookings: appData.bookings || [], expenses: [], cleaningTasks: [],
+    bookingShare: b => L.recognizedShareInRange(b, r.start, r.end, rec)
+  }).netRoomRevenue;
+}
+
+/** Onizleme: son 12 ay eski/yeni yontem ve tum zamanlarin toplami (degismez). */
+function revenueMethodPreviewRows(oldRec, newRec, today = getTodayStr()) {
+  const L = getLedgerContract();
+  const son = today.slice(0, 7);
+  const rows = [];
+  for (let i = 11; i >= 0; i--) {
+    const ym = addMonthsToKey(son, -i);
+    const eski = revenueMethodMonthRevenue(ym, oldRec);
+    const yeni = revenueMethodMonthRevenue(ym, newRec);
+    rows.push({ month: ym, old: eski, next: yeni, diff: yeni - eski, closed: isPeriodClosed(ym) });
+  }
+  const tum = rec => L.computePeriodLedger({
+    bookings: appData.bookings || [], expenses: [], cleaningTasks: [],
+    bookingShare: b => L.recognizedShareInRange(b, L.ALL_TIME.start, L.ALL_TIME.end, rec)
+  }).netRoomRevenue;
+  return { rows, allTimeOld: tum(oldRec), allTimeNew: tum(newRec) };
+}
+
+function setRevenueMethodDraft(field, value) {
+  if (!revenueMethodDraft) revenueMethodDraft = initialRevenueMethodDraft();
+  const izinli = ['method', 'startMode', 'from', 'reason'];
+  if (!izinli.includes(field)) return false;
+  revenueMethodDraft[field] = String(value ?? '');
+  // Gerekce yazilirken ekran yeniden cizilmez (odak kaybolmasin).
+  if (field !== 'reason') renderRevenueMethodSettings();
+  return true;
+}
+
+function initialRevenueMethodDraft() {
+  const r = revenueRecognitionSetting();
+  return {
+    method: r.method,
+    startMode: r.from ? 'FROM' : 'ALL',
+    from: r.from ? r.from.slice(0, 7) : revenueMethodEarliestFrom(),
+    reason: ''
+  };
+}
+
+function renderRevenueMethodSettings() {
+  const box = typeof document !== 'undefined' ? document.getElementById('revenueMethodBody') : null;
+  if (!box) return;
+  const L = getLedgerContract();
+  const mevcut = revenueRecognitionSetting();
+  const sahip = activeTenant?.role === 'owner';
+  if (!revenueMethodDraft) revenueMethodDraft = initialRevenueMethodDraft();
+  const d = revenueMethodDraft;
+  const tl = v => `${Math.round(Number(v) || 0).toLocaleString('tr-TR')} ₺`;
+  const farkTl = v => {
+    const n = Math.round(Number(v) || 0);
+    return n === 0 ? '—' : `${n > 0 ? '+' : '−'}${Math.abs(n).toLocaleString('tr-TR')} ₺`;
+  };
+  const ornek = `<p class="sub-text revenue-method-example">Örnek: 31 Aralık giriş, 2 Ocak çıkış, 20.000 ₺.
+    Gece bazında → Aralık 10.000 ₺, Ocak 10.000 ₺. Çıkış tarihine göre → Ocak 20.000 ₺.
+    Doluluk ve RevPAR her iki yöntemde de gece bazında hesaplanır; gider, temizlik maliyeti ve tahsilat değişmez.</p>`;
+  const sonuc = revenueMethodResults.length ? `<ul class="revenue-method-results">${revenueMethodResults.map(r =>
+    `<li class="${r.ok ? 'is-ok' : 'is-error'}"><strong>${escapeHtml(formatPeriodLabel(r.month))}</strong> — ${escapeHtml(r.text)}</li>`).join('')}</ul>` : '';
+  if (!sahip) {
+    box.innerHTML = `<p>Şu anki yöntem: <strong>${escapeHtml(L.recognitionLabel(mevcut))}</strong></p>${ornek}
+      <p class="sub-text">Ciro yöntemini yalnız işletme sahibi değiştirebilir.</p>${sonuc}`;
+    return;
+  }
+  const yeni = revenueMethodDraftValue();
+  const enErken = revenueMethodEarliestFrom();
+  const buAy = getCurrentMonthKey();
+  const ayListesi = [];
+  for (let ym = enErken, i = 0; ym <= addMonthsToKey(buAy, 12) && i < 240; ym = addMonthsToKey(ym, 1), i++) ayListesi.push(ym);
+  if (d.from < enErken) d.from = enErken;
+  const etkilenen = revenueMethodAffectedClosedMonths(mevcut, yeni);
+  const degisti = mevcut.method !== yeni.method || mevcut.from !== yeni.from;
+  const radyo = (ad, deger, secili, etiket, aciklama) => `<label class="revenue-method-option${secili ? ' is-selected' : ''}">
+      <input type="radio" name="${escapeHtml(ad)}" value="${escapeHtml(deger)}"${secili ? ' checked' : ''} data-onchange="setRevenueMethodDraft(decodeURIComponent('${encodeActionArg(ad === 'revenueMethod' ? 'method' : 'startMode')}'), this.value)">
+      <span><strong>${escapeHtml(etiket)}</strong>${aciklama ? `<small class="sub-text">${escapeHtml(aciklama)}</small>` : ''}</span></label>`;
+  const baslangic = d.method === 'CHECKOUT' ? `<fieldset class="revenue-method-group">
+      <legend>Nereden başlasın?</legend>
+      ${radyo('revenueStart', 'ALL', d.startMode !== 'FROM', 'Baştan itibaren', 'Bütün geçmiş çıkış tarihine göre yeniden dağılır.')}
+      ${radyo('revenueStart', 'FROM', d.startMode === 'FROM', 'Belli bir aydan itibaren', 'O aydan önceki geceler gece bazında kalır. En erken: son kapalı aydan sonraki ay.')}
+      ${d.startMode === 'FROM' ? `<div class="form-group"><label for="revenueMethodFrom">Başlangıç ayı</label>
+        <select id="revenueMethodFrom" data-onchange="setRevenueMethodDraft('from', this.value)">${ayListesi.map(ym =>
+          `<option value="${escapeHtml(ym)}"${ym === d.from ? ' selected' : ''}>${escapeHtml(formatPeriodLabel(ym))}</option>`).join('')}</select></div>` : ''}
+    </fieldset>` : '';
+  const kapaliBlok = degisti && etkilenen.length ? `<div class="revenue-method-closed">
+      <p><strong>${etkilenen.length} kapalı ayın cirosu değişecek:</strong> ${etkilenen.map(ym => escapeHtml(formatPeriodLabel(ym))).join(', ')}.</p>
+      <p class="sub-text">Kaydedince bu aylar yeniden açılır, yöntem değişir ve aylar yeni yöntemle yeniden kapatılır. Açma kaydı geçmişte durur. Kapatılamayan ay nedeniyle burada listelenir ve açık kalır.</p>
+      <div class="form-group"><label for="revenueMethodReason">Gerekçe (en az 10 karakter, denetim kaydına yazılır)</label>
+        <input id="revenueMethodReason" maxlength="300" value="${escapeHtml(d.reason || '')}" data-oninput="setRevenueMethodDraft('reason', this.value)" placeholder="Örn: Muhasebe çıkış tarihine göre fatura kesiyor"></div>
+    </div>` : '';
+  let ozetTablo = '';
+  if (degisti) {
+    const p = revenueMethodPreviewRows(mevcut, yeni);
+    ozetTablo = `<h3 class="revenue-method-subtitle">Son 12 ay: ciro nasıl değişir?</h3>
+      <div class="table-responsive"><table class="data-table mobile-cards revenue-method-preview">
+        <thead><tr><th>Ay</th><th>${escapeHtml(L.recognitionLabel(mevcut))}</th><th>${escapeHtml(L.recognitionLabel(yeni))}</th><th>Fark</th></tr></thead>
+        <tbody>${p.rows.map(r => `<tr><td data-label="Ay">${escapeHtml(formatPeriodLabel(r.month))}${r.closed ? ' <span class="badge badge-neutral">Kapalı</span>' : ''}</td>
+          <td data-label="Şimdi">${tl(r.old)}</td><td data-label="Yeni">${tl(r.next)}</td><td data-label="Fark">${farkTl(r.diff)}</td></tr>`).join('')}</tbody>
+      </table></div>
+      <p class="sub-text">Tüm zamanların cirosu iki yöntemde de aynı: ${tl(p.allTimeOld)} → ${tl(p.allTimeNew)}. Yalnız ayların arasında yer değiştirir.</p>`;
+  }
+  box.innerHTML = `<p>Şu anki yöntem: <strong>${escapeHtml(L.recognitionLabel(mevcut))}</strong></p>
+    ${ornek}
+    <fieldset class="revenue-method-group">
+      <legend>Ciro hangi aya yazılsın?</legend>
+      ${radyo('revenueMethod', 'NIGHTLY', d.method !== 'CHECKOUT', 'Gece bazında (aylık)', 'Her ay yalnız kendi gecelerinin payını alır.')}
+      ${radyo('revenueMethod', 'CHECKOUT', d.method === 'CHECKOUT', 'Çıkış tarihine göre (fatura)', 'Rezervasyonun bütün geliri çıkış gününün ayına yazılır.')}
+    </fieldset>
+    ${baslangic}
+    ${ozetTablo}
+    ${kapaliBlok}
+    <div id="revenueMethodMessage" class="sub-text" role="status" aria-live="polite"></div>
+    <button type="button" class="btn btn-primary" id="revenueMethodSaveBtn" data-onclick="saveRevenueMethod()"${degisti ? '' : ' disabled'}>Yöntemi kaydet</button>
+    ${sonuc}`;
+}
+
+async function saveRevenueMethod() {
+  const mesaj = typeof document !== 'undefined' ? document.getElementById('revenueMethodMessage') : null;
+  const yaz = t => { if (mesaj) mesaj.textContent = t; };
+  const btn = typeof document !== 'undefined' ? document.getElementById('revenueMethodSaveBtn') : null;
+  if (activeTenant?.role !== 'owner') { yaz('Ciro yöntemini yalnız işletme sahibi değiştirebilir.'); return false; }
+  const tenantId = getActiveTenantId();
+  requireCloudForWrite('Ciro yöntemi', tenantId);
+  const eski = revenueRecognitionSetting();
+  const yeni = revenueMethodDraftValue();
+  if (eski.method === yeni.method && eski.from === yeni.from) return false;
+  if (yeni.from && yeni.from.slice(0, 7) < revenueMethodEarliestFrom()) {
+    yaz('Başlangıç ayı son kapalı aydan sonra olmalı.');
+    return false;
+  }
+  const etkilenen = revenueMethodAffectedClosedMonths(eski, yeni);
+  const gerekce = String(revenueMethodDraft?.reason || '').trim();
+  if (etkilenen.length && gerekce.length < 10) {
+    yaz('Kapalı aylar yeniden açılacağı için en az 10 karakterlik bir gerekçe yazın.');
+    return false;
+  }
+  // Goc yoksa sunucu kapanisi gece bazinda hesaplar ve dogrulama yoktur: kaydetme.
+  const bugun = getTodayStr();
+  const yoklama = await supabaseClient.rpc('fn_revenue_recognition_date', { p_tenant_id: tenantId, p_night: bugun, p_check_out: bugun });
+  if (yoklama.error) {
+    const kod = String(yoklama.error.code || '');
+    yaz(kod === 'PGRST202' || /not find|does not exist/i.test(String(yoklama.error.message || ''))
+      ? 'Bu özellik için veritabanı göçü (phase139) henüz uygulanmadı; yöntem kaydedilmedi.'
+      : 'Ciro yöntemi kaydedilemedi: ' + (yoklama.error.message || 'veritabanı hatası'));
+    return false;
+  }
+  const onay = await uiAskConfirm({
+    title: 'Ciro yöntemini değiştir',
+    message: `Yeni yöntem: ${getLedgerContract().recognitionLabel(yeni)}.` +
+      (etkilenen.length ? `\n\n${etkilenen.length} kapalı ay yeniden açılıp yeni yöntemle kapatılacak.` : '') +
+      '\n\nFinans, Bugün, Analiz, hedef kıyası ve ay kapanışı bu yöntemle hesaplanır.',
+    okText: 'Değiştir'
+  });
+  if (!onay) return false;
+  if (btn) btn.disabled = true;
+  revenueMethodResults = [];
+  const acilan = [];
+  try {
+    for (const ym of etkilenen) {
+      yaz(`${formatPeriodLabel(ym)} yeniden açılıyor…`);
+      const [y, m] = ym.split('-').map(Number);
+      const { error } = await supabaseClient.rpc('reopen_monthly_period_atomic', {
+        p_tenant_id: tenantId, p_year: y, p_month: m, p_reason: `Ciro yöntemi değişikliği: ${gerekce}`
+      });
+      if (error) throw new Error(`${formatPeriodLabel(ym)} açılamadı: ${error.message || 'veritabanı hatası'}`);
+      acilan.push(ym);
+    }
+    try {
+      await cloudSaveTenantSetting('revenue_recognition', yeni);
+    } catch (e) {
+      const m = String(e?.message || '');
+      throw new Error(/REVENUE_RECOGNITION_CLOSED_PERIOD/.test(m)
+        ? 'Kapalı ayların rakamı değişeceği için yöntem kaydedilmedi. Ayları yeniden açıp tekrar deneyin.'
+        : /UNAUTHORIZED/.test(m) ? 'Ciro yöntemini yalnız işletme sahibi değiştirebilir.' : 'Ciro yöntemi kaydedilemedi: ' + m);
+    }
+    if (!appData.tenantSettings) appData.tenantSettings = {};
+    appData.tenantSettings.revenue_recognition = yeni;
+  } catch (e) {
+    // Yontem kaydedilmediyse acilan aylar eski yontemle geri kapatilir.
+    for (const ym of acilan) {
+      const [y, m] = ym.split('-').map(Number);
+      try { await closeMonthlyPeriod(y, m, { reload: false }); }
+      catch (e2) { revenueMethodResults.push({ month: ym, ok: false, text: `Açık kaldı: ${e2.message || e2}` }); }
+    }
+    await loadMonthlyCloses();
+    yaz(e.message || String(e));
+    if (btn) btn.disabled = false;
+    if (typeof renderAll === 'function') renderAll();
+    renderRevenueMethodSettings();
+    return false;
+  }
+  // Yeni yontemle yeniden kapat; reddedilen ay nedeniyle listede kalir.
+  for (const ym of acilan) {
+    yaz(`${formatPeriodLabel(ym)} yeni yöntemle kapatılıyor…`);
+    const [y, m] = ym.split('-').map(Number);
+    try {
+      await closeMonthlyPeriod(y, m, { reload: false });
+      revenueMethodResults.push({ month: ym, ok: true, text: 'Yeni yöntemle kapatıldı.' });
+    } catch (e) {
+      revenueMethodResults.push({ month: ym, ok: false, text: `Açık kaldı: ${e.message || e}` });
+    }
+  }
+  await loadMonthlyCloses();
+  revenueMethodDraft = null;
+  if (typeof renderAll === 'function') renderAll();
+  renderRevenueMethodSettings();
+  const hatali = revenueMethodResults.filter(r => !r.ok).length;
+  showToast(hatali ? `Ciro yöntemi değişti; ${hatali} ay açık kaldı.` : 'Ciro yöntemi değişti.', hatali ? 'warning' : 'success');
+  return true;
 }
 
 async function createSettingsIncomeCategory(event) {
@@ -9238,7 +9561,9 @@ function buildReservationListView(options = {}) {
     return 2;
   };
   return bookings
-    .filter(booking => booking.checkIn <= rangeEnd && booking.checkOut > rangeStart)
+    .filter(booking => (booking.checkIn <= rangeEnd && booking.checkOut > rangeStart)
+      // Cikis tarihine gore ciroda (phase139) cikisi bu aralikta olan kayit da listede.
+      || (revenueRecognitionSetting().method === 'CHECKOUT' && booking.checkOut >= rangeStart && booking.checkOut <= rangeEnd))
     .map(booking => {
       const task = byBooking.get(String(booking.id)) || null;
       return {
@@ -9275,7 +9600,8 @@ function computeReservationListSummary({ rows, rangeStart, rangeEnd }) {
   const ledger = getLedgerContract().computePeriodLedger({
     bookings,
     bookingInScope: booking => String(booking.status || '').toUpperCase() !== 'CANCELLED',
-    bookingShare: booking => getLedgerContract().nightShareInRange(booking, rangeStart, rangeEnd),
+    bookingShare: booking => getLedgerContract().recognizedShareInRange(booking, rangeStart, rangeEnd, revenueRecognitionSetting()),
+    occupancyShare: booking => getLedgerContract().nightShareInRange(booking, rangeStart, rangeEnd),
     expenses: [], cleaningTasks: []
   });
   const toplam = { gross: 0, deductions: 0, remaining: 0 };
@@ -9285,7 +9611,7 @@ function computeReservationListSummary({ rows, rangeStart, rangeEnd }) {
     toplam.deductions += e.discount + e.tax + e.commission + e.cleaningCost;
     toplam.remaining += e.remaining;
   });
-  return { soldNights: ledger.soldNights, netRoomRevenue: ledger.netRoomRevenue, ...toplam };
+  return { soldNights: ledger.occupiedNights, netRoomRevenue: ledger.netRoomRevenue, ...toplam };
 }
 
 /**
@@ -9299,7 +9625,7 @@ function computeReservationListSummary({ rows, rangeStart, rangeEnd }) {
  */
 function computeReservationRowEconomics(booking, cleaningTask, rangeStart, rangeEnd) {
   const LC = getLedgerContract();
-  const share = LC.nightShareInRange(booking, rangeStart, rangeEnd);
+  const share = LC.recognizedShareInRange(booking, rangeStart, rangeEnd, revenueRecognitionSetting());
   const cancelled = String(booking?.status || '').toUpperCase() === 'CANCELLED';
   const ledger = LC.computePeriodLedger({ bookings: [booking], bookingShare: () => share, expenses: [], cleaningTasks: [] });
   const ratio = cancelled ? 0 : share.ratio;
@@ -12275,7 +12601,7 @@ function openMonthCloseModal() {
   const p = currentFilter.period;
   if (ozet) {
     const bkl = (appData.bookings || []).filter(b => b.status !== 'CANCELLED' && isBookingInFilter(b));
-    const geceler = bkl.reduce((a, b) => a + getBookingFilterShare(b).nights, 0);
+    const geceler = bkl.reduce((a, b) => a + getBookingFilterNightShare(b).nights, 0);
     // A1-G3: ciro net konaklama geliridir. Brüt tutarı burada yeniden
     // toplamamak için Finans ekranıyla aynı kanonik dönem defterini kullan.
     const ciro = computeFilterLedger().netRoomRevenue;
@@ -12284,7 +12610,7 @@ function openMonthCloseModal() {
     ozet.innerHTML = `
       <div style="font-weight:700; margin-bottom:8px;">${escapeHtml(formatPeriodLabel(p))}</div>
       <div>Rezervasyon: <strong>${bkl.length}</strong> &nbsp;•&nbsp; Satılan gece: <strong>${geceler}</strong></div>
-      <div>Ciro (tahakkuk): <strong>${Math.round(ciro).toLocaleString('tr-TR')} TL</strong></div>
+      <div>Ciro (${escapeHtml(getLedgerContract().recognitionLabel(revenueRecognitionSetting()).toLocaleLowerCase('tr'))}): <strong>${Math.round(ciro).toLocaleString('tr-TR')} TL</strong></div>
       <div>Gider kaydı: <strong>${gid.length}</strong> &nbsp;•&nbsp; <strong>${Math.round(gidTop).toLocaleString('tr-TR')} TL</strong></div>
       <p class="sub-text" style="font-size:11px; margin:10px 0 0;">
         Bu rakamlar ekrandaki hesaptır. Kaydedilecek resmî rakam kapanış anında sunucuda yeniden hesaplanır.
@@ -12906,6 +13232,7 @@ async function renderSettingsWorkspace() {
   renderSettingsTemplates();
   renderSettingsExpenseCategories();
   renderSettingsIncomeCategories();
+  renderRevenueMethodSettings();
   renderSettingsLeadSources();
   ensureCalendarFeedsLoaded().catch(e => console.warn('Takvimler:', e && e.message));
   // renderAll her cagrida 4 katalog istiyordu (L-148d). Yazmalar ve sekme
@@ -16826,7 +17153,7 @@ function computeMonthActuals(monthKey, villa) {
   // Mulk filtresi (L-37): KPI izleyici ve YoY eskiden secili mulku yok sayip
   // hep portfoyu gosteriyordu.
   const l = computeMonthLedger(monthKey, villa || 'ALL');
-  if (!l) return { ciro: 0, totalIncome: 0, roomRevenue: 0, opex: 0, capex: 0, nights: 0, netProfit: 0 };
+  if (!l) return { ciro: 0, totalIncome: 0, roomRevenue: 0, opex: 0, capex: 0, nights: 0, recognizedNights: 0, occupiedRoomRevenue: 0, netProfit: 0 };
   return {
     // "Ciro" = net konaklama geliri (ENVANTER Finans 1, 28.09.2026). Kar ve
     // marj toplam gelir uzerinden: totalIncome.
@@ -16835,7 +17162,10 @@ function computeMonthActuals(monthKey, villa) {
     roomRevenue: l.netRoomRevenue,
     opex: l.totalOpex,
     capex: l.capex,
-    nights: l.soldNights,
+    // nights fizikseldir (doluluk); recognizedNights ciro yonteminin gecesi (ADR paydasi).
+    nights: l.occupiedNights,
+    recognizedNights: l.soldNights,
+    occupiedRoomRevenue: l.occupiedRoomRevenue,
     netProfit: l.netProfit
   };
 }
@@ -16859,8 +17189,8 @@ function computeMonthPerformance(monthKey, villa) {
     ...actuals,
     available,
     occupancy: available > 0 ? Number(((actuals.nights / available) * 100).toFixed(1)) : null,
-    adr: actuals.nights > 0 ? Math.round(actuals.roomRevenue / actuals.nights) : null,
-    revpar: available > 0 ? Math.round(actuals.roomRevenue / available) : null
+    adr: actuals.recognizedNights > 0 ? Math.round(actuals.roomRevenue / actuals.recognizedNights) : null,
+    revpar: available > 0 ? Math.round(actuals.occupiedRoomRevenue / available) : null
   };
 }
 
@@ -16984,8 +17314,8 @@ function openMarketingWorkspace() {
   return loadMarketingUi().catch(() => null);
 }
 
-const ANALYTICS_ENGINE_URL = 'core/booking_analytics.js?v=495fa332';
-const ANALYTICS_UI_URL = 'core/analytics_ui.js?v=b73116b4';
+const ANALYTICS_ENGINE_URL = 'core/booking_analytics.js?v=4a023fa3';
+const ANALYTICS_UI_URL = 'core/analytics_ui.js?v=0b353445';
 let analyticsModulesLoading = null;
 function loadAnalyticsScript(src) {
   return new Promise((resolve, reject) => {
@@ -17039,10 +17369,12 @@ function renderAnalyticsTab() {
         bookings: appData.bookings || [],
         leads: canReadSalesRole(activeTenant?.role) ? (appData.leads || []) : [],
         villas: Object.entries(appData.villas || {}).map(([key, v]) => ({ key, name: (v && v.name) || key, id: v && v.id })),
-        today: getTodayStr()
+        today: getTodayStr(),
+        revenueMethodLabel: getLedgerContract().recognitionLabel(revenueRecognitionSetting())
       }),
       deps: {
         monthPerformance: analyticsMonthPerformance,
+        recognition: () => revenueRecognitionSetting(),
         monthTarget: (monthKey, villa) => analyticsMonthTarget(monthKey, villa),
         isBulkSummary: isBulkSummaryBooking,
         channelName: getChannelDisplayName,
@@ -26026,7 +26358,7 @@ function pricingPaceStripHtml(entry, monthKey, today) {
   if (!analytics || typeof analytics.buildPaceFor !== 'function' || monthKey < String(today).slice(0, 7)) return '';
   let pace;
   try {
-    pace = analytics.buildPaceFor({ bookings: appData.bookings || [], villas: [{ key: entry.key, id: entry.property.id }], villa: entry.key, today, months: [monthKey], isImported: isAnalyticsImportedBooking });
+    pace = analytics.buildPaceFor({ bookings: appData.bookings || [], villas: [{ key: entry.key, id: entry.property.id }], villa: entry.key, today, months: [monthKey], isImported: isAnalyticsImportedBooking, recognition: revenueRecognitionSetting() });
   } catch (_) { return ''; }
   const row = pace?.rows?.[0];
   if (!row) return '';
@@ -26547,6 +26879,13 @@ if (typeof module !== 'undefined' && module.exports) {
     closePropertyPage,
     getIncomeCategories,
     renderSettingsIncomeCategories,
+    renderRevenueMethodSettings,
+    revenueMethodPreviewRows,
+    revenueMethodAffectedClosedMonths,
+    revenueMethodEarliestFrom,
+    revenueMethodDraftValue,
+    setRevenueMethodDraft,
+    saveRevenueMethod,
     createSettingsIncomeCategory,
     deleteCustomIncomeCategory,
     renderIncomeCategoryOptions,
@@ -26835,6 +27174,8 @@ if (typeof module !== 'undefined' && module.exports) {
     isExpenseInFilter,
     isCampaignInFilter,
     getBookingFilterShare,
+    getBookingFilterNightShare,
+    revenueRecognitionSetting,
     computeBookingEconomics,
     getChannelCommissionRate,
     sortBookingChannelsForSelection,

@@ -373,6 +373,22 @@ görev motorunun `monthNeedsClose` kuralı (bitmiş, kapanmamış, gecesi olan a
 reddedilen ay nedeniyle satırında kalır, diğerleri kapanır. Mülk adı/kodu alanlarında tarayıcı önerisi kapalı
 (`autocomplete="off"`; sıfırlamadan sonra Chrome eski adları öneriyordu). Ağı `npm run test:browser:finance-close`.
 
+**Ciro yöntemi (kullanıcı 18.12.2026, phase139).** İşletme ayarı `tenant_settings.revenue_recognition` =
+`{method: 'NIGHTLY' | 'CHECKOUT', from: null | 'YYYY-MM-01'}`; satır yok = NIGHTLY (bugünkü tahakkuk, hiçbir rakam değişmez).
+CHECKOUT ("fatura"): rezervasyonun gelir kalemleri (ciro, temizlik geliri, indirim, OTA ve ödeme komisyonu) **çıkış gününün
+ayına** yazılır; `from` doluysa o aydan önceki geceler gece bazında kalır (geçiş ayında çift sayım yok). Fatura tarihi
+(phase131 `invoice_date`) **değildir**. Doluluk ve RevPAR **fizikseldir** (gece bazında), ADR = yönteme göre oda geliri /
+tanınan gece; gider, temizlik maliyeti, tahsilat değişmez. Tek kural: istemcide `LedgerContract.recognizedShareInRange`
+(`computePeriodLedger` `occupancyShare` ile `occupiedNights`/`occupiedRoomRevenue` verir), kapanışın istemci hesabında
+`FinancialMetricsService` `recognition`, sunucuda `fn_revenue_recognition_date`. Yeni bir gelir toplaması yazarken
+`nightShareInRange` değil `recognizedShareInRange(b, s, e, revenueRecognitionSetting())` kullanın (fiyat motoru ve gerçekleşen
+gece fiyatı fiziksel kalır). Yalnız **sahip** değiştirir (Ayarlar → Finans → Ciro yöntemi): "Baştan itibaren" kapalı ayları
+gerekçeyle yeniden açar, yöntemi kaydeder, ayları yeni yöntemle kapatır (reddedilen ay nedeniyle listede, açık kalır); "Belli bir
+aydan itibaren" en erken son kapalı aydan sonraki ay. Sunucu tetikleyicisi kapalı ayın rakamını değiştirecek ayarı
+`REVENUE_RECOGNITION_CLOSED_PERIOD` ile reddeder; CHECKOUT'ta kapalı dönem koruması çıkış gününe de bakar; kapanış
+`schemaVersion` 7 (`soldNights` fiziksel, `recognizedNights` ayrı). Göç yokken ekran yöntemi kaydetmez ("phase139 uygulanmadı").
+**Sıra: önce göç, sonra kod.** Ağı `revenue_recognition_tests` (39), `true test:browser:revenue-method` (1280 + 390 px, 29; Analiz başlığı yöntemi yazar).
+
 K-04 sözleşmesi (kullanıcı kararı 23–25 Eylül 2026; phase45) — **OTA satırları K-05 ile değişti**:
 ```
 Brüt Oda Geliri = brüt − misafirden alınan temizlik ücreti

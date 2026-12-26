@@ -244,7 +244,8 @@
       bookings: input.bookings || [],
       expenses: input.expenses || [],
       properties: sourceProperties,
-      maintenances: input.maintenances || []
+      maintenances: input.maintenances || [],
+      recognition: input.recognition || null
     });
     const finance = metrics.financial;
     const operations = metrics.operations;
@@ -255,7 +256,8 @@
         periodEndExclusive: comparisonPeriod.endExclusive,
         propertyIds: request.propertyIds,
         bookings: input.bookings || [], expenses: input.expenses || [],
-        properties: sourceProperties, maintenances: input.maintenances || []
+        properties: sourceProperties, maintenances: input.maintenances || [],
+        recognition: input.recognition || null
       })
       : null;
     const includeFinance = request.sections.some(section => ['FINANCE', 'EXPENSES', 'INVESTMENTS'].includes(section));
@@ -386,7 +388,8 @@
           periodEndExclusive: request.period.endExclusive,
           propertyIds: [propertyKey],
           bookings: input.bookings || [], expenses: input.expenses || [],
-          properties: input.properties || [], maintenances: input.maintenances || []
+          properties: input.properties || [], maintenances: input.maintenances || [],
+          recognition: input.recognition || null
         });
         return {
           name: property.name || property.slug || 'Adsız mülk',

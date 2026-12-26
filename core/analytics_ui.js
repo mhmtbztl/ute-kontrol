@@ -476,7 +476,8 @@
         bookings: d.bookings || [],
         leads: d.leads || [],
         villas: d.villas || [],
-        today: d.today
+        today: d.today,
+        revenueMethodLabel: typeof d.revenueMethodLabel === 'string' ? d.revenueMethodLabel : null
       };
     }
 
@@ -704,6 +705,10 @@
           h('div', {}, [
             h('h2', { class: 'ba-title', text: 'Analiz' }),
             h('p', { class: 'ba-subtitle', text: ozet.join(' · ') }),
+            // Ciro yontemi (phase139): Ayarlar → Finans'ta secilir; doluluk ve RevPAR her zaman gece bazindadir.
+            d.revenueMethodLabel ? h('p', { class: 'ba-method-note', 'data-ba-method': '' }, [
+              'Ciro yöntemi: ', h('strong', { text: d.revenueMethodLabel }), '. Doluluk ve RevPAR gece bazındadır.'
+            ]) : null,
             suruyor ? h('p', { class: 'ba-running', text: `${monthLong(bugunAy)} sürüyor: rakamlar bugüne kadar girilmiş rezervasyonlardır, karşılaştırmalar tamamlanmış dönemlerle yapılır.` }) : null,
             // Gelecek ay secilince rakamlar bugune kadar girilmis (gelecek) rezervasyonlardir.
             (bugunAy && report.period.end > bugunAy)
