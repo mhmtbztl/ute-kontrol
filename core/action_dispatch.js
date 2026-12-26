@@ -67,7 +67,7 @@
     'handleSaaSNewPassword', 'handleSaaSRegister', 'loadPricingRuleDraft', 'loadSampleWhatsAppMsg', 'loadStaffFieldWork',
     'loadSelectedPeriodGoal', 'logoutSaaSUser', 'markAllNotificationsAsRead', 'markCleaningDone',
     'markCleaningSkipped',
-    'openBookingDetailsPanel', 'saveCalendarFeed', 'toggleCalendarFeedAuto', 'editCalendarFeedUrl', 'removeCalendarFeed', 'saveCalendarImportFrom', 'previewCalendarFeeds', 'dismissCalendarReview', 'openBookingForDate', 'openBookingFromGuestProfile',
+    'openBookingDetailsPanel', 'saveCalendarFeed', 'toggleCalendarFeedAuto', 'editCalendarFeedUrl', 'removeCalendarFeed', 'saveCalendarImportFrom', 'previewCalendarFeeds', 'syncCalendarsNow', 'dismissCalendarReview', 'openBookingForDate', 'openBookingFromGuestProfile',
     'openBookingModal', 'openBulkSummaryModal', 'closeBulkSummaryModal', 'saveBulkSummary', 'openCommandPalette', 'openMobileMoreSheet', 'openDeleteAccountModal',
     'openEditCleaningTaskModal', 'openExcelFilePicker', 'openExpenseModal', 'openGoalsModal',
     'openGuestProfileModal', 'eraseGuestPersonalData', 'sendGuestMarketingMessage', 'openGuestRebookingWhatsApp', 'toggleGuestUnlinkedPanel', 'openGuestUnlinkedPanel', 'linkUnlinkedBookingGuest', 'linkAllUnlinkedBookingsWithPhone', 'openHelpModal', 'openImportModal', 'openOnboardingStep',

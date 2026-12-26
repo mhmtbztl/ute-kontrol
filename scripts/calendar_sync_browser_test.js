@@ -37,7 +37,8 @@ const WITH_NEW = BASE.concat([{ uid: 'ev-yeni@google.com', start: '20261202', en
       const errs = [];
       page.on('pageerror', e => errs.push(e.message));
       page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
-      let feedIcs = ics(BASE);
+      let feedIcs = ics(BASE), auto = true, refreshes = 0;
+      await page.route('**/functions/v1/**', r => { refreshes++; return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }, body: '{"checked":1}' }); });
       const bookingPosts = [], batchPosts = [], linkPosts = [], feedPatches = [];
       await page.route('**/rest/v1/**', async route => {
         const url = route.request().url(); const method = route.request().method();
@@ -47,7 +48,7 @@ const WITH_NEW = BASE.concat([{ uid: 'ev-yeni@google.com', start: '20261202', en
           if (method === 'PATCH') { feedPatches.push(JSON.parse(route.request().postData() || '{}')); return json(200, [{ id: 'f0000000-0000-4000-8000-000000000001' }]); }
           return json(200, [{
             id: 'f0000000-0000-4000-8000-000000000001', tenant_id: 'x', property_id: PROP, feed_url: FEED_URL,
-            import_from: '2026-12-01', auto_import: true, is_active: true, dismissed_reviews: [],
+            import_from: '2026-12-01', auto_import: auto, is_active: true, dismissed_reviews: [],
             ics_text: feedIcs, ics_hash: 'h', last_status: 'OK', last_fetched_at: new Date().toISOString(), last_error: null
           }]);
         }
@@ -118,6 +119,25 @@ const WITH_NEW = BASE.concat([{ uid: 'ev-yeni@google.com', start: '20261202', en
       await page.waitForTimeout(500);
       check(feedPatches.some(p => Array.isArray(p.dismissed_reviews) && p.dismissed_reviews.length === 1 && /^R:TAKVIM-/.test(p.dismissed_reviews[0])),
         'C5. Yoksay takvimin yoksayilanlarina yazilir', feedPatches);
+
+      // D. Otomatik kapali: yazilmaz, Bugun ekraninda sorulur; cakisma gorunur.
+      auto = false;
+      feedIcs = ics(BASE.concat([{ uid: 'ev-sor@google.com', start: '20990105', end: '20990108', summary: 'Sorulan Misafir 36.000' }, { uid: 'ev-cak@google.com', start: '20990106', end: '20990110', summary: 'Çakışan Misafir 20.000' }]));
+      await seed();
+      await page.evaluate(async () => { switchTab('executive'); await runCalendarAutoSync(); });
+      const d = await page.evaluate(() => { const el = document.getElementById('todayCalendarNotice'); return { hidden: el.hidden, visible: el.offsetHeight > 0, text: el.innerText, ov: document.documentElement.scrollWidth - innerWidth }; });
+      check(bookingPosts.length === 0 && refreshes > 0, 'D1. Otomatik kapaliyken hicbir sey yazilmaz; takvim simdi okutulur', { posts: bookingPosts.length, refreshes });
+      check(d.visible && /1 rezervasyon çakışması/.test(d.text) && /Kontrol et/.test(d.text) && d.ov <= 1, 'D2. Bugun ekraninda cakisma bildirimi, tasma yok', d);
+      feedIcs = ics(BASE.concat([{ uid: 'ev-sor@google.com', start: '20990105', end: '20990108', summary: 'Sorulan Misafir 36.000' }]));
+      await page.evaluate(() => runCalendarAutoSync());
+      const d3 = await page.evaluate(() => document.getElementById('todayCalendarNotice').innerText);
+      check(/olmayan 1 rezervasyon var. Ekleyelim mi/.test(d3) && /Sorulan Misafir/.test(d3), 'D3. Eksik rezervasyon icin "Ekleyelim mi?"', d3);
+      if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, `takvim-${vp.ad}.png`) });
+      await page.evaluate(() => [...document.querySelectorAll('#todayCalendarNotice button')].find(b => /ekle/.test(b.innerText)).click());
+      await page.waitForTimeout(500);
+      check(/1 yeni rezervasyonu/.test(await page.evaluate(() => document.getElementById('importConfirmBtn').innerText)) && bookingPosts.length === 0, 'D4. Dugme onizlemeyi acar, onaysiz yazmaz');
+      await page.evaluate(() => { closeImportModal(); resetImportPreview(); });
+      auto = true;
 
       // B. Takvime yeni etkinlik dustu.
       feedIcs = ics(WITH_NEW);

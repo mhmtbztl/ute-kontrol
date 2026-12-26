@@ -5661,3 +5661,9 @@ button.pricing-day.is-booked:hover { background: var(--fox-info-bg); border-colo
 .calendar-review-title { font-size: 15px; font-weight: 500; margin: 18px 0 6px; }
 .calendar-review-banner { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 12px; border: 1px solid var(--fox-capex); border-radius: 8px; font-size: 13px; }
 .calendar-review-banner[hidden] { display: none; }
+.calendar-notice { padding: 12px 14px; margin-bottom: 12px; border: 1px solid var(--fox-capex); border-radius: 8px; font-size: 13px; }
+.calendar-notice[hidden] { display: none; }
+.calendar-notice p { margin: 0 0 6px; }
+.calendar-notice ul { margin: 0 0 10px; padding-left: 18px; }
+.calendar-notice__title { font-weight: 500; font-size: 14px; }
+.calendar-notice__title--conflict { color: var(--fox-expense); }
