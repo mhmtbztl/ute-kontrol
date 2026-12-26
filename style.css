@@ -4482,6 +4482,22 @@ button.pricing-rule-row:focus-visible { outline: 2px solid var(--border-focus); 
   .pricing-legend span::before { border: 1px solid CanvasText; }
 }
 
+/* Ciro yontemi (phase139, Ayarlar → Finans) */
+.revenue-method-group { border: 0; padding: 0; margin: 16px 0; display: grid; gap: 8px; }
+.revenue-method-group legend { font-weight: 500; margin-bottom: 8px; }
+.revenue-method-option { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--lx-line); border-radius: 8px; cursor: pointer; }
+.revenue-method-option.is-selected { background: var(--lx-bg); border-color: var(--lx-text); }
+.revenue-method-option small { display: block; margin-top: 2px; }
+.revenue-method-option input { margin-top: 3px; }
+.revenue-method-example { margin: 8px 0 0; }
+.revenue-method-subtitle { font-size: 15px; font-weight: 500; margin: 20px 0 8px; }
+.revenue-method-closed { border: 1px solid var(--lx-line); border-left: 3px solid var(--fox-expense); border-radius: 8px; padding: 12px; margin: 16px 0; }
+.revenue-method-results { margin: 16px 0 0; padding-left: 18px; }
+.revenue-method-results .is-ok { color: var(--fox-income); }
+.revenue-method-results .is-error { color: var(--fox-expense); }
+#revenueMethodMessage { margin: 12px 0; min-height: 1em; }
+.fin-revenue-method-note { margin: 0 0 12px; }
+
 /* =====================================================================
    MOBIL KATMAN (mobil uyum PR 1, 09.11.2026)
    Telefonun tek kirilimi 640 px'tir; yeni telefon kurali buraya yazilir,

@@ -17,8 +17,8 @@
   <meta http-equiv="Expires" content="0">
   <!-- Gece/Gunduz: tema stil sayfasindan once secilir (yanip sonme olmaz); yazi tipi sistemindir -->
   <script src="core/theme.js?v=81e24fd9"></script>
-  <link rel="stylesheet" href="style.css?v=5887df59">
-  <link rel="stylesheet" href="analytics.css?v=336d108b">
+  <link rel="stylesheet" href="style.css?v=3b755198">
+  <link rel="stylesheet" href="analytics.css?v=65b6e379">
   <script src="supabase.umd.js?v=3810661a"></script>
   <script src="core/xlsx_import_worker.js?v=b0939d47"></script>
 </head>
@@ -438,6 +438,7 @@
         </span>
       </div>
       <section class="lex-screen-tasks" id="screenTasks_finance" aria-label="Ekip görevleri" hidden></section>
+      <p id="finRevenueMethodNote" class="sub-text fin-revenue-method-note" hidden></p>
 
 
       <!-- Fox Tasarimi (docs/FOX_TASARIMI.md, 22.11.2026): ana gorunum; Gelirler ve Giderler
@@ -1034,6 +1035,7 @@
         <div class="settings-nav__group">Finans</div>
         <button type="button" class="settings-nav__item" data-settings-target="income-categories" data-onclick="selectSettingsSection('income-categories')"><span>Gelir kategorileri</span></button>
         <button type="button" class="settings-nav__item" data-settings-target="expense-categories" data-onclick="selectSettingsSection('expense-categories')"><span>Gider kategorileri</span></button>
+        <button type="button" class="settings-nav__item" data-settings-target="revenue-method" data-onclick="selectSettingsSection('revenue-method')"><span>Ciro yöntemi</span></button>
         <div class="settings-nav__group">Hesap</div>
         <button type="button" class="settings-nav__item" data-settings-target="danger" data-onclick="selectSettingsSection('danger')"><span>Veri ve hesap</span></button>
       </nav>
@@ -1257,6 +1259,14 @@
             <tbody id="settingsIncomeCategoriesBody"></tbody>
           </table>
         </div>
+      </section>
+
+      <!-- Ciro yontemi (phase139, 18.12.2026): gece bazinda ya da cikis tarihine gore. Icerigi renderRevenueMethodSettings yazar. -->
+      <section class="card settings-section" data-settings-section="revenue-method" id="settingsRevenueMethodCard" data-lx-style="margin-bottom:24px;">
+        <div class="section-title-bar">
+          <div><h2>Ciro yöntemi</h2><p class="sub-text">Rezervasyon gelirinin hangi aya yazılacağı. Finans, Bugün, Analiz, hedef kıyası ve ay kapanışı bu yöntemle hesaplanır.</p></div>
+        </div>
+        <div id="revenueMethodBody"></div>
       </section>
 
       <section class="card settings-section" data-settings-section="expense-categories" id="settingsExpenseCategoriesCard" data-lx-style="margin-bottom:24px;">
@@ -3199,9 +3209,9 @@
     </div>
   </div>
 
-  <script src="core/financial_metrics_service.js?v=9c575575"></script>
+  <script src="core/financial_metrics_service.js?v=687229cd"></script>
   <script src="core/marketing_engine.js?v=2756f4ec"></script>
-  <script src="core/analysis_export_service.js?v=d05579d8"></script>
+  <script src="core/analysis_export_service.js?v=c9c489f5"></script>
   <script src="core/chatgpt_prompt_engine.js?v=c64fb806"></script>
   <script src="core/property_analysis_context_service.js?v=c0cc1027"></script>
   <script src="core/finance_import_engine.js?v=e21760a3"></script>
@@ -3731,9 +3741,9 @@
   <script src="core/property_sales_readiness.js?v=95725dc1"></script>
   <script src="core/guest_contact_utils.js?v=84fd6474"></script>
   <script src="core/user_facing_errors.js?v=e4eb0ae5"></script>
-  <script src="core/ledger_contract.js?v=42b117d2"></script>
+  <script src="core/ledger_contract.js?v=264effb0"></script>
   <script src="core/report_engine.js?v=82f1123b"></script>
-  <script src="core/property_profile_engine.js?v=9d2f3d03"></script>
+  <script src="core/property_profile_engine.js?v=51282421"></script>
   <script src="core/property_owner_service.js?v=5c741a12"></script>
   <script src="core/marketing_channel_listing_service.js?v=515fe386"></script>
   <script src="core/sales_workflow_service.js?v=0305af5c"></script>
@@ -3754,14 +3764,13 @@
   <script src="core/booking_payment_engine.js?v=c43d88ba"></script>
   <script src="core/ads_metrics_engine.js?v=d8dd5962"></script>
   <script src="core/ads_period_service.js?v=2eaac0e3"></script>
-  <script src="core/ads_import_parser.js?v=9656ffe3"></script>
   <script src="core/captcha_gate.js?v=3ad4a776"></script>
   <script src="core/date_range_picker.js?v=2bbb5db1"></script>
   <script src="core/side_panel.js?v=d763b464"></script>
   <script src="core/mobile_shell.js?v=8979ea0a"></script>
   <script src="core/notification_feed.js?v=8fbc697e"></script>
   <script src="core/command_search.js?v=c25c518b"></script>
-  <script src="core/action_dispatch.js?v=a98fc567"></script>
+  <script src="core/action_dispatch.js?v=ad4802b2"></script>
   <script src="core/booking_finance.js?v=08717440"></script>
   <script src="core/booking_fx.js?v=854c052e"></script>
   <script src="core/booking_finance_ui.js?v=66e91db7"></script>
@@ -3772,7 +3781,7 @@
   <script src="core/lex_ui.js?v=d7b70a28"></script>
   <script src="core/color_picker.js?v=8457ca4c"></script>
   <script src="core/task_page.js?v=83a423dc"></script>
-  <script src="app.js?v=0783bcd1"></script>
+  <script src="app.js?v=ac810467"></script>
   <script src="core/property_analysis_context_ui.js?v=cac26629"></script>
 </body>
 </html>

@@ -49,6 +49,7 @@
   font-size: 22px; font-weight: 500; letter-spacing: -0.02em;
 }
 .ba-subtitle { margin: 4px 0 0; font-size: 13px; color: var(--text-muted); }
+#tab-analytics .ba-method-note { margin: 4px 0 0; font-size: 13px; color: var(--text-muted); text-wrap: pretty; }
 .ba-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
 .ba-select {

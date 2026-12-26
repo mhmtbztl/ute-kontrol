@@ -490,7 +490,8 @@
     const keys = new Set();
     ctx.bookings.forEach(b => {
       if (!b || !bookingVillaMatches(b, villa, ctx.villaIdByKey)) return;
-      if (LedgerContract.nightShareInRange(b, range.start, range.end).nights > 0) keys.add(channelKey(b));
+      if (LedgerContract.nightShareInRange(b, range.start, range.end).nights > 0
+        || LedgerContract.recognizedShareInRange(b, range.start, range.end, ctx.recognition).nights > 0) keys.add(channelKey(b));
     });
     const stats = bookingStats; // giris tarihine gore adet/iptal
     const rows = Array.from(keys).map(key => {
@@ -498,7 +499,9 @@
       const l = LedgerContract.computePeriodLedger({
         bookings: ctx.bookings,
         bookingInScope: scope,
-        bookingShare: b => LedgerContract.nightShareInRange(b, range.start, range.end)
+        // Ciro yontemine gore (phase139); NIGHTLY'de gece payiyla birebir ayni.
+        bookingShare: b => LedgerContract.recognizedShareInRange(b, range.start, range.end, ctx.recognition),
+        occupancyShare: b => LedgerContract.nightShareInRange(b, range.start, range.end)
       });
       const sub = Object.assign({}, ctx, { bookings: ctx.bookings.filter(b => b && channelKey(b) === key) });
       const s = stats(sub, villa, range);
@@ -615,9 +618,11 @@
       const l = LedgerContract.computePeriodLedger({
         bookings: ctx.bookings,
         bookingInScope: b => bookingVillaMatches(b, villa, ctx.villaIdByKey) && createdOnOrBefore(asOf)(b),
-        bookingShare: b => LedgerContract.nightShareInRange(b, bas, r.end)
+        bookingShare: b => LedgerContract.recognizedShareInRange(b, bas, r.end, ctx.recognition),
+        occupancyShare: b => LedgerContract.nightShareInRange(b, bas, r.end)
       });
-      return { revenue: Math.round(l.netRoomRevenue), nights: l.soldNights };
+      // Ciro yonteme gore, gece fiziksel (doluluk gibi).
+      return { revenue: Math.round(l.netRoomRevenue), nights: l.occupiedNights };
     };
     const sonradanGirilmis = monthKey => {
       const r = LedgerContract.monthRange(monthKey);
@@ -671,6 +676,7 @@
       bookings: (opts.bookings || []).filter(Boolean),
       villaIdByKey,
       today: opts.today,
+      recognition: opts.recognition || null,
       isImported: typeof opts.isImported === 'function' ? opts.isImported : () => false
     };
     return buildPace(ctx, opts.villa || 'ALL', opts.months);
@@ -711,6 +717,8 @@
       villaIdByKey,
       today: opts.today,
       perf: makePerfCache(deps.monthPerformance),
+      // Ciro yontemi (phase139): {method, from}; yoksa gece bazinda.
+      recognition: typeof deps.recognition === 'function' ? deps.recognition() : null,
       monthTarget: typeof deps.monthTarget === 'function' ? deps.monthTarget : () => null,
       isBulkSummary: typeof deps.isBulkSummary === 'function' ? deps.isBulkSummary : () => false,
       channelName: typeof deps.channelName === 'function' ? deps.channelName : k => k,

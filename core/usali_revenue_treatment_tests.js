@@ -115,9 +115,11 @@ function run() {
     `donen ${adr}, ${Math.round((49000 - 900) / 7 * 100) / 100} bekleniyordu`);
 
   // --- Kaynak denetimi: app.js finans modulu ---------------------------------
-  const APP = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  const APP = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
   const i = APP.indexOf('function renderFinanceModule(');
-  const blok = i === -1 ? '' : APP.slice(i, i + 6000);
+  // Fonksiyonun tamami okunur; sabit 6000 karakterlik pencere, basa eklenen
+  // satirlarla (phase139) ve CRLF calisma kopyasinda aranan satiri kaciriyordu.
+  const blok = i === -1 ? '' : APP.slice(i, APP.indexOf('\n}\n', i));
 
   // K-04'ten beri finans toplamlari tek formulden gelir
   // (core/ledger_contract.js). K-05 (09.12.2026): ciro OTA komisyonu dusulmus

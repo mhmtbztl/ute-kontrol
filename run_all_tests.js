@@ -132,6 +132,7 @@ const allTestFiles = [
 
   // Gelirin doneme dagitilmasi (aylari kesen rezervasyonda cift sayim)
   'revenue_attribution_tests.js',
+  'revenue_recognition_tests.js',
   'period_filter_tests.js',
 
   // Rezervasyon ekrani: temizlik geliri/gideri ayrimi, komisyon seffafligi,
@@ -331,6 +332,7 @@ const allTestFiles = [
   'phase105_guest_erasure_live_tests.js',
   'phase107_member_permissions_live_tests.js',
   'phase97_income_live_tests.js',
+  'phase139_revenue_recognition_live_tests.js',
   'phase53_staff_boundary_live_tests.js',
   'phase53_staff_boundary_tests.js',
   'phase55_operations_execution_live_tests.js',

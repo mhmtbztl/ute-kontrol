@@ -105,7 +105,9 @@
       return LedgerContract.computePeriodLedger({
         bookings, expenses, allExpenses: input.expenses || [], cleaningTasks,
         bookingInScope: () => true,
-        bookingShare: row => LedgerContract.nightShareInRange(row, range.start, range.end),
+        // Gelir ciro yontemine gore (phase139), doluluk gece bazinda.
+        bookingShare: row => LedgerContract.recognizedShareInRange(row, range.start, range.end, input.recognition),
+        occupancyShare: row => LedgerContract.nightShareInRange(row, range.start, range.end),
         expenseInScope: row => inRange(row.date || row.expense_date || (row.month ? row.month + '-15' : '')),
         taskInScope: row => inRange(row.date || row.task_date)
       });

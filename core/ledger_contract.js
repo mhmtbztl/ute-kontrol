@@ -31,6 +31,13 @@
  * payini alir (tahakkuk). Pay hesabi cagirandan gelir (`bookingShare`), cunku
  * donem tanimi (ay, yil, ozel aralik) arayuzun filtresidir.
  *
+ * Ciro yontemi (phase139, kullanici 18.12.2026): isletme ayari
+ * `revenue_recognition` = {method: 'NIGHTLY' | 'CHECKOUT', from: null | 'YYYY-MM-01'}.
+ * CHECKOUT'ta gelir kalemleri cikis gununun ayina yazilir; from'dan onceki
+ * geceler gece bazinda kalir (gecis ayinda cift sayim yok). Sunucuda ayni kural
+ * `fn_revenue_recognition_date`. Doluluk ve RevPAR fizikseldir: `occupancyShare`
+ * (varsayilan bookingShare) ile `occupiedNights` / `occupiedRoomRevenue`.
+ *
  * Temizlik maliyeti yalniz DURUMU 'DONE' olan gorevlerden gelir ve gorevin
  * tarihine (yapildigi gun) yazilir. Eski istemcinin "Odendi" aninda yazdigi
  * `EXP-CLEAN-<gorev>` gider satiri olan gorev, o satir uzerinden (elle
@@ -93,6 +100,7 @@
   function computePeriodLedger(opts) {
     const o = opts || {};
     const bookingShare = o.bookingShare || (() => ({ ratio: 1, nights: 0 }));
+    const occupancyShare = o.occupancyShare || bookingShare;
     const expenseInScope = o.expenseInScope || (() => true);
     const taskInScope = o.taskInScope || (() => true);
     const bookingInScope = o.bookingInScope || (() => true);
@@ -104,7 +112,8 @@
       grossBooking: 0, netBooking: 0, grossRoomRevenue: 0, discount: 0, netRoomRevenue: 0, cleaningRevenue: 0, otherIncome: 0, capitalIn: 0, totalRevenue: 0,
       otaCommission: 0, paymentCommission: 0, cleaningCost: 0, cleaningDebt: 0,
       manualOpex: 0, capex: 0, totalOpex: 0, operatingProfit: 0, netProfit: 0,
-      soldNights: 0, bookingCount: 0, adr: null
+      soldNights: 0, bookingCount: 0, adr: null,
+      occupiedNights: 0, occupiedRoomRevenue: 0
     };
 
     (o.bookings || []).forEach(b => {
@@ -113,6 +122,14 @@
       const pay = bookingShare(b) || {};
       const ratio = sayi(pay.ratio);
       const nights = sayi(pay.nights);
+      const occ = occupancyShare === bookingShare ? pay : (occupancyShare(b) || {});
+      const occRatio = sayi(occ.ratio);
+      const occNights = sayi(occ.nights);
+      if (occRatio > 0 || occNights > 0) {
+        const o2 = bookingAmounts(b);
+        out.occupiedNights += occNights;
+        out.occupiedRoomRevenue += (o2.gross - o2.cleanFee - o2.discount - o2.ota) * occRatio;
+      }
       if (ratio <= 0 && nights <= 0) return;
       const a = bookingAmounts(b);
       out.grossBooking += (a.gross - a.discount) * ratio;
@@ -218,6 +235,55 @@
     return t >= YIL_ALT && t <= YIL_UST;
   }
 
+  const METHODS = ['NIGHTLY', 'CHECKOUT'];
+  // "Tum zamanlar" araligi (onizleme toplamlari); nightShareInRange hizli yolunun sinirlari.
+  const ALL_TIME = Object.freeze({ start: '1000-01-01', end: '9999-12-31' });
+
+  /** Ayar degerini guvenli bicime getirir; bozuk/eksik deger = NIGHTLY (bugunku davranis). */
+  function normalizeRecognition(v) {
+    const ham = v && typeof v === 'object' ? v : {};
+    const method = String(ham.method || '').toUpperCase() === 'CHECKOUT' ? 'CHECKOUT' : 'NIGHTLY';
+    const from = method === 'CHECKOUT' && typeof ham.from === 'string' && /^\d{4}-\d{2}-01$/.test(ham.from)
+      && gunDamgasi(ham.from) !== null ? ham.from : null;
+    return { method, from };
+  }
+
+  function birGunOnce(gun) {
+    const t = gunDamgasi(gun);
+    return t === null ? null : new Date(t - 86400000).toISOString().slice(0, 10);
+  }
+
+  /**
+   * [start, end] araligina yonteme gore dusen gelir payi. NIGHTLY: gece payi.
+   * CHECKOUT: from'dan onceki geceler gece bazinda; from ve sonrasindaki geceler
+   * cikis gunu araliktaysa hepsi. Donen nights = gelirin tanindigi gece sayisi
+   * (ADR paydasi), ratio = nights / toplam gece.
+   */
+  function recognizedShareInRange(b, start, end, recognition) {
+    const r = normalizeRecognition(recognition);
+    if (r.method !== 'CHECKOUT') return nightShareInRange(b, start, end);
+    const co = b && (b.checkOut || b.check_out);
+    const tum = nightShareInRange(b, ALL_TIME.start, ALL_TIME.end);
+    if (!co || tum.total <= 0) return { nights: 0, total: 0, ratio: 0 };
+    let once = 0;
+    let sonra = tum.total;
+    if (r.from) {
+      const onceSon = birGunOnce(r.from);
+      once = start <= onceSon ? nightShareInRange(b, start, end < onceSon ? end : onceSon).nights : 0;
+      sonra = nightShareInRange(b, r.from, '9999-12-31').nights;
+    }
+    const cikisIcerde = String(co).slice(0, 10) >= start && String(co).slice(0, 10) <= end;
+    const nights = once + (cikisIcerde ? sonra : 0);
+    return { nights, total: tum.total, ratio: nights / tum.total };
+  }
+
+  /** Ekranda yontem adi. */
+  function recognitionLabel(recognition) {
+    const r = normalizeRecognition(recognition);
+    if (r.method !== 'CHECKOUT') return 'Gece bazında';
+    return r.from ? `Çıkış tarihine göre (${r.from.slice(0, 7)} itibarıyla)` : 'Çıkış tarihine göre';
+  }
+
   function monthRange(monthKey) {
     if (!/^\d{4}-\d{2}$/.test(monthKey || '')) return null;
     const y = Number(monthKey.slice(0, 4));
@@ -235,6 +301,10 @@
     hasLegacyCleaningExpense,
     computePeriodLedger,
     nightShareInRange,
+    normalizeRecognition,
+    ALL_TIME,
+    recognizedShareInRange,
+    recognitionLabel,
     monthRange
   };
 }));

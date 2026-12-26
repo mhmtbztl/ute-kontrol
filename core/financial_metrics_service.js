@@ -40,7 +40,20 @@ function getDaysInMonth(year, month) {
  * Split a reservation into stay nights with accrual revenue attribution.
  * USALI Standard: Each night receives an equal share of room accommodation revenue.
  */
-function splitBookingStayNights(b) {
+/**
+ * Ciro yontemi (phase139): gecenin gelirinin yazildigi gun. NIGHTLY (varsayilan)
+ * gecenin kendisi; CHECKOUT cikis gunu (from doluysa yalniz from ve sonrasi
+ * geceler). Sunucuda fn_revenue_recognition_date, istemci defterinde
+ * LedgerContract.recognizedShareInRange ayni kurali uygular.
+ */
+function recognitionDateFor(nightDate, checkOut, recognition) {
+  const r = recognition && typeof recognition === 'object' ? recognition : {};
+  if (String(r.method || '').toUpperCase() !== 'CHECKOUT') return nightDate;
+  const from = typeof r.from === 'string' && /^\d{4}-\d{2}-01$/.test(r.from) ? r.from : null;
+  return !from || nightDate >= from ? String(checkOut).slice(0, 10) : nightDate;
+}
+
+function splitBookingStayNights(b, recognition) {
   if (!b.checkIn || !b.checkOut) return [];
   const checkIn = parseDate(b.checkIn);
   const checkOut = parseDate(b.checkOut);
@@ -68,7 +81,10 @@ function splitBookingStayNights(b) {
     const dStr = formatDate(cur);
     const y = cur.getFullYear();
     const m = cur.getMonth() + 1;
+    const recognizedDate = recognitionDateFor(dStr, b.checkOut, recognition);
     stayNights.push({
+      recognizedDate,
+      recognizedYearMonth: recognizedDate.slice(0, 7),
       bookingId: b.id,
       propertyId: b.propertyId || b.property_id || b.villa,
       date: dStr,
@@ -196,7 +212,8 @@ function computeFinancialMetricsForRange({
   bookings = [],
   expenses = [],
   properties = [],
-  maintenances = []
+  maintenances = [],
+  recognition = null
 }) {
   const selectedIds = new Set(propertyIds);
   const relevantProperties = properties.filter(property => selectedIds.has(property.id) || selectedIds.has(property.slug));
@@ -204,6 +221,8 @@ function computeFinancialMetricsForRange({
   const availableNights = calculateAvailableNightsForRange(relevantProperties, periodStart, periodEndExclusive, maintenances);
   const contributingBookings = new Set();
   let soldNights = 0;
+  let recognizedNights = 0;
+  let occupiedRoomRevenue = 0;
   let financialRevenue = 0;
   let roomRevenue = 0;
   let cleaningRevenue = 0;
@@ -219,12 +238,17 @@ function computeFinancialMetricsForRange({
       checkOut: booking.checkOut || booking.check_out,
       propertyId
     };
-    const nights = splitBookingStayNights(normalizedBooking)
-      .filter(night => night.date >= periodStart && night.date < periodEndExclusive);
+    const all = splitBookingStayNights(normalizedBooking, recognition);
+    // Doluluk fiziksel gecelerden; gelir ciro yontemine gore (phase139).
+    all.filter(night => night.date >= periodStart && night.date < periodEndExclusive).forEach(night => {
+      soldNights += 1;
+      occupiedRoomRevenue += Number(night.roomRevenue) - Number(night.otaCommission);
+    });
+    const nights = all.filter(night => night.recognizedDate >= periodStart && night.recognizedDate < periodEndExclusive);
     if (nights.length === 0) return;
     contributingBookings.add(booking.id || booking.booking_code || booking.bookingCode);
     nights.forEach(night => {
-      soldNights += 1;
+      recognizedNights += 1;
       financialRevenue += Number(night.financialRevenue);
       roomRevenue += Number(night.roomRevenue);
       cleaningRevenue += Number(night.cleaningRevenue);
@@ -278,8 +302,9 @@ function computeFinancialMetricsForRange({
       soldNights,
       availableNights,
       occupancy: availableNights > 0 ? roundMoney(soldNights / availableNights * 100) : null,
-      adr: soldNights > 0 ? roundMoney(roomRevenue / soldNights) : null,
-      revpar: availableNights > 0 ? roundMoney(roomRevenue / availableNights) : null,
+      recognizedNights,
+      adr: recognizedNights > 0 ? roundMoney(roomRevenue / recognizedNights) : null,
+      revpar: availableNights > 0 ? roundMoney(occupiedRoomRevenue / availableNights) : null,
       bookedOtaCommission: roundMoney(otaCommission)
     }
   };
@@ -298,7 +323,8 @@ function computeFinancialMetrics({
   properties = [],
   targets = [],
   maintenances = [],
-  activeTenantId = null
+  activeTenantId = null,
+  recognition = null
 }) {
   const targetYearMonth = `${year}-${String(month).padStart(2, '0')}`;
   
@@ -313,6 +339,8 @@ function computeFinancialMetrics({
 
   // 3. Process Bookings & Stay Nights in target month
   let targetSoldNights = 0;
+  let targetRecognizedNights = 0;
+  let targetOccupiedRoomRevenue = 0;
   let targetRoomRevenue = 0;
   let targetCleaningRevenue = 0;
   let targetFinancialRevenue = 0;
@@ -330,11 +358,16 @@ function computeFinancialMetrics({
       }
     }
 
-    const stayNights = splitBookingStayNights(b);
-    const monthNights = stayNights.filter(sn => sn.yearMonth === targetYearMonth);
+    const stayNights = splitBookingStayNights(b, recognition);
+    // Doluluk fiziksel gece; gelir ciro yontemine gore (phase139, sunucu kapanisiyla ayni).
+    stayNights.filter(sn => sn.yearMonth === targetYearMonth).forEach(sn => {
+      targetSoldNights += 1;
+      targetOccupiedRoomRevenue += sn.roomRevenue - sn.otaCommission;
+    });
+    const monthNights = stayNights.filter(sn => sn.recognizedYearMonth === targetYearMonth);
 
     monthNights.forEach(sn => {
-      targetSoldNights += 1;
+      targetRecognizedNights += 1;
       targetRoomRevenue += sn.roomRevenue;
       targetCleaningRevenue += sn.cleaningRevenue;
       targetFinancialRevenue += sn.financialRevenue;
@@ -397,8 +430,8 @@ function computeFinancialMetrics({
   const roomRevenue = roundMoney(targetRoomRevenue - totalBookedOtaCommission);
   const cleaningRevenue = roundMoney(targetCleaningRevenue);
   const occupancy = availableNights > 0 ? roundMoney((targetSoldNights / availableNights) * 100) : 0;
-  const adr = targetSoldNights > 0 ? roundMoney(roomRevenue / targetSoldNights) : 0;
-  const revpar = availableNights > 0 ? roundMoney(roomRevenue / availableNights) : 0;
+  const adr = targetRecognizedNights > 0 ? roundMoney(roomRevenue / targetRecognizedNights) : 0;
+  const revpar = availableNights > 0 ? roundMoney(targetOccupiedRoomRevenue / availableNights) : 0;
 
   // 6. Targets Evaluation
   let targetObj = null;
@@ -468,6 +501,8 @@ function computeFinancialMetrics({
       roomRevenue,
       cleaningRevenue,
       soldNights: targetSoldNights,
+      recognizedNights: targetRecognizedNights,
+      revenueMethod: String((recognition && recognition.method) || "NIGHTLY").toUpperCase() === "CHECKOUT" ? "CHECKOUT" : "NIGHTLY",
       availableNights,
       occupancy,
       adr,
@@ -773,6 +808,7 @@ const FinancialMetricsService = {
   formatDate,
   getDaysInMonth,
   splitBookingStayNights,
+  recognitionDateFor,
   calculateAvailableNights,
   calculateAvailableNightsForRange,
   computeFinancialMetrics,

@@ -36,6 +36,7 @@
     "test:browser:finance-close": "node scripts/finance_goals_month_close_browser_test.js",
     "test:browser:fx": "node scripts/booking_fx_browser_test.js",
     "test:browser:opportunities": "node scripts/opportunities_browser_test.js",
+    "test:browser:revenue-method": "node scripts/revenue_method_browser_test.js",
     "test:browser:marketing-lazy": "node scripts/marketing_lazy_browser_test.js",
     "test:browser:ical": "node scripts/ical_import_browser_test.js",
     "test:browser:calsync": "node scripts/calendar_sync_browser_test.js"
