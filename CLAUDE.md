@@ -387,7 +387,7 @@ gerekçeyle yeniden açar, yöntemi kaydeder, ayları yeni yöntemle kapatır (r
 aydan itibaren" en erken son kapalı aydan sonraki ay. Sunucu tetikleyicisi kapalı ayın rakamını değiştirecek ayarı
 `REVENUE_RECOGNITION_CLOSED_PERIOD` ile reddeder; CHECKOUT'ta kapalı dönem koruması çıkış gününe de bakar; kapanış
 `schemaVersion` 7 (`soldNights` fiziksel, `recognizedNights` ayrı). Göç yokken ekran yöntemi kaydetmez ("phase139 uygulanmadı").
-**Sıra: önce göç, sonra kod.** Ağı `revenue_recognition_tests` (39), `true test:browser:revenue-method` (1280 + 390 px, 29; Analiz başlığı yöntemi yazar).
+**Sıra: önce göç, sonra kod.** Ekran `core/revenue_method_ui.js`'tedir ve açılışta yüklenmez (açılış JS bütçesi). Ağı `revenue_recognition_tests` (40), `true test:browser:revenue-method` (1280 + 390 px, 29; Analiz başlığı yöntemi yazar).
 
 K-04 sözleşmesi (kullanıcı kararı 23–25 Eylül 2026; phase45) — **OTA satırları K-05 ile değişti**:
 ```

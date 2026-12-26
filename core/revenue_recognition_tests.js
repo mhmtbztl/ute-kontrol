@@ -226,10 +226,13 @@ function run() {
   const kod = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
   check(/data-settings-target="revenue-method"/.test(html) && /data-settings-section="revenue-method"/.test(html) && /id="revenueMethodBody"/.test(html),
     'F1. Ayarlar → Finans → Ciro yontemi bolumu var', '');
-  check(/Baştan itibaren/.test(kod) && /Belli bir aydan itibaren/.test(kod) && /Gece bazında \(aylık\)/.test(kod) && /Çıkış tarihine göre \(fatura\)/.test(kod),
+  const ekran = fs.readFileSync(path.join(__dirname, 'revenue_method_ui.js'), 'utf8');
+  check(/Baştan itibaren/.test(ekran) && /Belli bir aydan itibaren/.test(ekran) && /Gece bazında \(aylık\)/.test(ekran) && /Çıkış tarihine göre \(fatura\)/.test(ekran),
     'F2. Iki yontem ve iki baslangic secenegi ekranda', '');
-  check(/rpc\('reopen_monthly_period_atomic'/.test(kod.slice(kod.indexOf('async function saveRevenueMethod'))) && /phase139\) henüz uygulanmadı/.test(kod),
+  check(/rpc\('reopen_monthly_period_atomic'/.test(ekran.slice(ekran.indexOf('async function saveRevenueMethod'))) && /phase139\) henüz uygulanmadı/.test(ekran),
     'F3. Kaydetme kapali aylari yeniden acar ve goc yoksa kaydetmez', '');
+  check(!/revenue_method_ui\.js/.test(html) && /REVENUE_METHOD_UI_URL = 'core\/revenue_method_ui\.js\?v=[0-9a-f]{8}'/.test(kod),
+    'F5. Ekran acilista yuklenmez, bolum acilinca istenir (acilis JS butcesi)', '');
   const kapat = kod.slice(kod.indexOf('async function closeMonthlyPeriod'), kod.indexOf('async function closeMonthlyPeriod') + 1200);
   check(/recognition: revenueRecognitionSetting\(\)/.test(kapat), 'F4. Ay kapanisi istemci hesabina yontemi verir (client_matches_server)', '');
 
