@@ -39,6 +39,8 @@ const WITH_NEW = BASE.concat([{ uid: 'ev-yeni@google.com', start: '20261202', en
       page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
       let feedIcs = ics(BASE), auto = true, refreshes = 0;
       await page.route('**/functions/v1/**', r => { refreshes++; return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }, body: '{"checked":1}' }); });
+      let fxRate = null, fxReads = 0;
+      const rpcPosts = [], payPosts = [];
       const bookingPosts = [], batchPosts = [], linkPosts = [], feedPatches = [];
       await page.route('**/rest/v1/**', async route => {
         const url = route.request().url(); const method = route.request().method();
@@ -52,6 +54,9 @@ const WITH_NEW = BASE.concat([{ uid: 'ev-yeni@google.com', start: '20261202', en
             ics_text: feedIcs, ics_hash: 'h', last_status: 'OK', last_fetched_at: new Date().toISOString(), last_error: null
           }]);
         }
+        if (/\/fx_rates/.test(url)) { fxReads++; return json(200, fxRate ? [{ bulletin_date: new Date(Date.now() - 86400000).toISOString().slice(0, 10), currency: 'EUR', forex_buying: fxRate }] : []); }
+        if (/\/rpc\/save_booking_finance/.test(url)) { const b = JSON.parse(route.request().postData()); rpcPosts.push(b); return json(200, { ...b.p_booking, id: 'c0000000-0000-4000-8000-0000000000f1' }); }
+        if (/\/booking_payments/.test(url) && method === 'POST') { payPosts.push(...body()); return json(201, []); }
         if (/\/finance_import_batches(\?|$)/.test(url)) {
           if (method === 'POST') { batchPosts.push(...body()); return json(201, { id: 'b0000000-0000-4000-8000-0000000000a1' }); }
           return json(200, null);
@@ -137,6 +142,31 @@ const WITH_NEW = BASE.concat([{ uid: 'ev-yeni@google.com', start: '20261202', en
       await page.waitForTimeout(500);
       check(/1 yeni rezervasyonu/.test(await page.evaluate(() => document.getElementById('importConfirmBtn').innerText)) && bookingPosts.length === 0, 'D4. Dugme onizlemeyi acar, onaysiz yazmaz');
       await page.evaluate(() => { closeImportModal(); resetImportPreview(); });
+
+      // E. Dovizli etkinlik: kur yokken bekler, kur gelince euro + TL gosterilir ve onayla yazilir.
+      check(fxReads === 0, 'E0. Takvimde doviz yokken kur istenmez', fxReads);
+      feedIcs = ics(BASE.concat([{ uid: 'ev-eur@google.com', start: '20990107', end: '20990110', summary: 'Arwa Alrayes brüt: 957,14 EUR 200 EUR alındı' }]));
+      await seed();
+      await page.evaluate(() => runCalendarAutoSync());
+      const e1 = await page.evaluate(() => { renderCalendarFeedSettings(); return document.getElementById('calendarFeedsRoot').textContent; });
+      check(/957,14 €/.test(e1) && /kuru okunamadı/.test(e1) && !/₺957/.test(e1), 'E1. Kur yoksa eklenmez; euro ₺ diye gosterilmez', e1.slice(-300));
+      fxRate = 50;
+      await page.evaluate(() => runCalendarAutoSync());
+      const e2 = await page.evaluate(() => document.getElementById('todayCalendarNotice').innerText);
+      check(/957,14 € = 47\.857 TL \(kur 50\)/.test(e2) && /Ekleyelim mi/.test(e2), 'E2. Bugun bildirimi euro, TL ve kuru gosterir', e2);
+      await page.evaluate(() => previewCalendarFeeds());
+      const e3 = await page.evaluate(() => document.getElementById('importPreviewTableBody').textContent);
+      check(/957,14 € = 47\.857 TL/.test(e3) && /200 € alındı/.test(e3) && rpcPosts.length === 0, 'E3. Onizleme euroyu gosterir, onaysiz yazmaz', e3.slice(0, 300));
+      if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, `takvim-euro-${vp.ad}.png`) });
+      await page.evaluate(() => applyImportedData());
+      await page.waitForTimeout(300);
+      const w = rpcPosts[0];
+      check(rpcPosts.length === 1 && bookingPosts.length === 0 && /^TAKVIM-/.test(w.p_booking.booking_code) && w.p_input.amount === 47857
+        && w.p_input.fx.currency === 'EUR' && w.p_input.fx.rate === 50 && w.p_input.fx.input.amount === 957.14, 'E4. Onaydan sonra dovizli rezervasyon yolundan yazilir', rpcPosts);
+      check(payPosts.length === 1 && payPosts[0].currency === 'EUR' && payPosts[0].original_amount === 200 && payPosts[0].amount === 10000, 'E5. Alinan euro tahsilat olarak yazilir', payPosts);
+      check(linkPosts.some(l => l.booking_id), 'E6. Aktarima baglanir (geri alinabilir)', linkPosts);
+      await page.evaluate(() => { closeImportModal(); resetImportPreview(); });
+      batchPosts.length = 0; linkPosts.length = 0;
       auto = true;
 
       // B. Takvime yeni etkinlik dustu.

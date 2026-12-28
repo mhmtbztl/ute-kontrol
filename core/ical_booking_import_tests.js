@@ -157,5 +157,57 @@ check(src.rows[0].Kod === I.bookingCodeFor('a1@google.com') && E.autoDetectColum
   check(I.guestFromSummary('Ali Can Hotels.com. brüt 21,383.98 net 17,885.62', '') === 'Ali Can', 'N5. "brüt" ve kanal misafir adina girmez');
 }
 
+// --- Dovizli not (kullanici 28.12.2026): doviz tutari TCMB kuruyla TL'ye cevrilir ---
+{
+  const ch = [{ displayName: 'Airbnb', code: 'AIRBNB' }];
+  const n = s => I.parseNote({ summary: s }, ch);
+  const ok = (s, g, c = 'EUR', net = null) => { const r = n(s); return r.gross === g && r.net === net && r.currency === c && !r.mixed && !r.issues.length; };
+  check(['Arwa 957,14 EUR', 'Arwa €957,14', 'Arwa 957.14 €', 'Arwa EUR 957,14', 'Arwa 957,14 euro', 'Arwa brüt: 957,14 avro'].every(s => ok(s, 957.14)),
+    'F1. Euro tutar her yazimla okunur; 1000 alti dovizde "bin mi?" sorulmaz', JSON.stringify(n('Arwa EUR 957,14')));
+  check(ok('Bob $1.200', 1200, 'USD') && ok('Bob 800 dolar', 800, 'USD') && ok('Bob £500', 500, 'GBP') && ok('Bob 500 sterlin', 500, 'GBP'), 'F2. Dolar ve sterlin');
+  check(ok('Arwa Airbnb brüt: 957,14 net: 813,57 EUR', 957.14, 'EUR', 813.57), 'F3. Brut/net ciftinde birim bir kez yazilsa yeter');
+  const belirsiz = s => { const r = n(s); return r.issues.length > 0; };
+  check(['Arwa 957,14 EUR 5000 TL alındı', 'Arwa brüt 957,14 EUR 5000 alındı', 'Arwa brüt 40000 net 34000 depozito 100 EUR alındı', 'Arwa 500 EUR 300 USD', 'Arwa 1.200 (euro)'].every(belirsiz),
+    'F4. TL ile doviz karisiksa ya da birim tutara baglanamiyorsa tahmin edilmez');
+  check(I.guestFromSummary('Arwa Alrayes EUR 957,14', '') === 'Arwa Alrayes' && I.guestFromSummary('Bob $500', '') === 'Bob' && I.guestFromSummary('Eurydice Kaya 5000 TL', '') === 'Eurydice Kaya', 'F5. Para birimi misafir adina girmez');
+  check(I.currenciesIn('Ali 5000 TL').length === 0 && I.currenciesIn('A 5 € B $3').join() === 'EUR,USD', 'F6. Kur yalniz notta gecen doviz icin istenir');
+
+  const B = require('./booking_finance.js'), FX = require('./booking_fx.js');
+  const prop = { id: 'p1', key: 'DOGUS', slug: 'DOGUS', name: 'DOĞUŞ' };
+  const run = (summary, rate, bookings = []) => {
+    const t = ['BEGIN:VCALENDAR', 'X-WR-CALNAME:DOĞUŞ', 'BEGIN:VEVENT', 'UID:arwa@g', 'DTSTART;VALUE=DATE:20270107', 'DTEND;VALUE=DATE:20270110', 'SUMMARY:' + summary, 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+    const s = I.toImportSource(t, { channels: ch, properties: [prop] });
+    I.applyFx(s, () => null);
+    I.applyFx(s, () => (rate ? { rate, date: '2026-12-28' } : null));
+    const r = E.validateBookingRows(s.rows, E.autoDetectColumnMap(s.headers, 'BOOKINGS'), { paxOptional: true, properties: [prop], existingBookings: bookings, channels: ch });
+    return I.groupImport(r, s, { properties: [prop], existingBookings: bookings });
+  };
+  const y = run('Arwa Alrayes Airbnb brüt: 957,14 net: 813,57 EUR 200 EUR alındı', 50.1234);
+  const v = y.validatedRows[0], inp = v && v.financeInput;
+  const calc = inp && B.calculate(inp);
+  check(y.icalGroups.NEW.length === 1 && v.gross === FX.toTl(957.14, 50.1234) && v.otaCommission === FX.toTl(143.57, 50.1234)
+    && calc.gross === v.gross && calc.commission === v.otaCommission && inp.nights === 2, 'F7. Kur gelince satir "yeni" olur; TL brut ve komisyon doviz × kur', JSON.stringify([y.icalGroups.UNCLEAR, inp]));
+  const fx = FX.bookingFxOf({ financialDetails: { input: inp } });
+  check(fx && fx.currency === 'EUR' && fx.rate === 50.1234 && fx.due === 813.57 && fx.input.amount === 957.14
+    && JSON.stringify(FX.scaleFinanceInput(fx.input, fx.rate).amount) === JSON.stringify(inp.amount), 'F8. Doviz tutari ve kur formdaki dovizli rezervasyonla ayni bicimde saklanir', JSON.stringify(fx));
+  const pay = I.paymentRowsFor(y.validatedRows, [{ rowNum: 2, id: 'b1' }], '2026-12-28');
+  check(pay.length === 1 && pay[0].currency === 'EUR' && pay[0].original_amount === 200 && pay[0].fx_rate === 50.1234 && pay[0].amount === FX.toTl(200, 50.1234) && pay[0].paid_on === '2026-12-28',
+    'F9. Alinan euro tahsilat olarak doviz ve kurla yazilir', JSON.stringify(pay));
+  check(/957,14 € = 47\.975,11 TL \(kur 50,1234\)/.test(y.icalGroups.NEW[0].grossText), 'F10. Onizleme euro, TL ve kuru birlikte gosterir', y.icalGroups.NEW[0].grossText);
+  const yok = run('Arwa Alrayes 957,14 EUR', null);
+  check(yok.icalGroups.NEW.length === 0 && yok.icalGroups.UNCLEAR.length === 1 && /kuru okunamadı/.test(yok.icalGroups.UNCLEAR[0].reason) && yok.icalGroups.UNCLEAR[0].grossText === '957,14 €',
+    'F11. Kur yoksa eklenmez, nedeni soylenir, tutar ₺ gibi gosterilmez', JSON.stringify(yok.icalGroups.UNCLEAR));
+  const kayit = (g, f) => [{ propertyId: 'p1', checkIn: '2027-01-07', checkOut: '2027-01-09', status: 'CONFIRMED', guest: 'Arwa', gross: g, code: I.bookingCodeFor('arwa@g'), fx: f }];
+  check(run('Arwa Alrayes 957,14 EUR', 55, kayit(47975.11, { currency: 'EUR', gross: 957.14 })).icalGroups.EXISTING.length === 1, 'F12. Kur degisince eklenmis rezervasyon "degismis" gorunmez');
+  check(run('Arwa Alrayes 1100 EUR', 50, kayit(47975.11, { currency: 'EUR', gross: 957.14 })).icalGroups.CHANGED.length === 1, 'F13. Euro tutar takvimde degisirse "degismis" gorunur');
+
+  const CS = require('./calendar_sync.js');
+  const item = r => ({ kind: 'NEW', code: 'K', checkIn: 'a', checkOut: 'b', gross: 957.14 * r, fx: { currency: 'EUR', gross: 957.14, rate: r } });
+  check(CS.reviewKey(item(50)) === CS.reviewKey(item(51)), 'F14. Yoksay anahtari kurdan etkilenmez');
+  const eski = { icalGroups: { NEW: [{ rowNum: 2, checkIn: 'a', checkOut: 'b', gross: 1, fx: { currency: 'EUR', gross: 957.14, rate: 50 } }] }, validatedRows: [{ rowNum: 2, icalSkip: false }] };
+  CS.applyDismissed(eski, new Map([[2, { Kod: 'K', __ical: { feedId: 'f' } }]]), [{ id: 'f', dismissed_reviews: ['U:K:a:b:957.14'] }]);
+  check(eski.validatedRows[0].icalSkip === true, 'F15. Doviz destegi oncesi yoksayilan kayit sonradan eklenmez');
+}
+
 console.log(`\nical_booking_import_tests: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

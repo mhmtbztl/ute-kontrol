@@ -286,7 +286,7 @@ rezervasyonlar bu kuralla çakışmaz). Not serbest Türkçe metindir (`parseNot
 = kalan). **Mükerrer engeli (kullanıcı: satıcılar takvime girmeye devam ediyor, iki kez yazılırsa ciro şişer):** `classify` sırası takvim kodu
 (`TAKVIM-` + UID özeti) → aynı mülkte çakışan aktif kayıt (aynı tarih "zaten var", farklı tarih "değişmiş", düzeltme LexBnB'de elle) → iptal edilmiş
 aynı tarih → **toplu aylık özetin ayı** (`TOPLU AKTARIM` kaydı ayın cirosunu taşır; o aydaki etkinlik yazılırsa ciro iki kez sayılır) → sorunlu =
-belirsiz → yeni. **Yalnız "yeni" yazılır** (`icalSkip`); DB çakışma kısıtı ikinci kattır. Döviz, karışık para, tutarsız, "iptal" yazan ve küçük
+belirsiz → yeni. **Yalnız "yeni" yazılır** (`icalSkip`); DB çakışma kısıtı ikinci kattır. Karışık para (TL + döviz), tutarsız, "iptal" yazan ve küçük
 sayı (bin mi?) belirsizdir; ödeme yönteminin yazmaması sorun **değildir**. Kişi sayısı takvimde yoktur (`paxOptional`). **Tahsilat (kullanıcı
 kararları):** "alındı" TL tutarı `booking_payments`'a giriş günü tarihli yazılır (giriş gelecekteyse bugün), yöntem nottan ya da NULL; "girişte"
 tutarı yazılmaz, kalan borç görünür (`paymentRowsFor`). Ödemesi olan rezervasyon silinemediği (phase57) için ödeme **yalnız aktarıma
@@ -320,6 +320,12 @@ onaysız yazılmaz. Çakışma (`conflictItems`): aynı mülkte örtüşen gecel
 denen yeni etkinlik (`N:`) önizlemede de eklenmez (`DISMISSED`). **Şimdi okuma:** Edge Function `sync-calendar-feeds` (kullanıcı oturumu + RLS; yalnız
 `calendar_feeds` yazar); GitHub zamanlayıcısı 4–8 saat gecikebildiği için eklendi, worker yedektir. İşlev yayında değilse istemci son okunan takvimi
 kullanır. Not okuyucu: "28,495.40" kuruşuyla okunur, "24 Aralık" tutar değildir, "ETS" = etstur; 1 TL altı fark "değişmiş" sayılmaz. Göç yok.
+
+**Takvimde döviz (kullanıcı 28.12.2026, göç yok).** Notta EUR/USD/GBP yazan tutar, eklendiği günün TCMB döviz alış kuruyla (rezervasyon formuyla aynı
+kural, `lookupTcmbRate`) TL'ye çevrilir (`IcalBookingImport.applyFx`) ve onaydan sonra formun yolundan (`save_booking_finance`, `input.fx`) yazılır.
+Kur yoksa kayıt nedeniyle bekler, kur uydurulmaz. Birim yazılmamış tutar yalnız brüt/net çiftinin diğeri dövizse ona bağlanır; TL + döviz karışıksa sorulur.
+**Kur her gün değişir:** dövizli kayıt mükerrer denetiminde ve "Yoksay" anahtarında döviz tutarıyla karşılaştırılır, TL ile değil. Alınan döviz
+rezervasyon kuruyla tahsilat olur (notta ödeme günü yok). Ağı `ical_booking_import_tests` F1–F15, `calsync` E0–E6, `phase133_booking_fx_live_tests` 13–15.
 
 **Dövizli rezervasyon, Aşama 1 (kullanıcı 16.12.2026, phase133 + phase135).** Defter **TL kalır**: rezervasyonun TL tutarları
 bugünkü alanlardadır (ciro, kâr, hedef, ay kapanışı, Analiz değişmez). Formda para birimi (TRY/EUR/USD/GBP) ve kur seçilir; kur

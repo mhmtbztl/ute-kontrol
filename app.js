@@ -7798,6 +7798,9 @@ function analyzeAndPreviewSource(kaynak) {
     const secici = document.getElementById('importModeSelect');
     if (secici) secici.value = 'BOOKINGS';
     parseSourceWithMode(kaynak, 'BOOKINGS');
+    // Dovizli etkinlik varsa kur gelince onizleme yenilenir.
+    loadIcalFxRates([...new Set(kaynak.rows.map(r => r.__ical && r.__ical.fx && r.__ical.fx.currency).filter(Boolean))])
+      .then(geldi => { if (geldi && pendingImportData && pendingImportData.source === kaynak) parseSourceWithMode(kaynak, 'BOOKINGS'); });
     return;
   }
   const sheetNames = (kaynak.sheetNames || []).map(s => String(s).trim().toUpperCase());
@@ -8158,6 +8161,7 @@ function analyzeImportSource(kaynak, mode) {
     parsedData.result = null;   // onizleme kutusu kendi mesajini yazar
   } else {
     const takvimMi = kaynak.kind === 'ICS';
+    if (takvimMi && getIcalImport()) getIcalImport().applyFx(kaynak, icalFxRate);
     const ctx = {
       // Takvim notu kisi sayisi tasimaz: bos = belirtilmedi (uydurulmaz).
       paxOptional: takvimMi,
@@ -8198,7 +8202,7 @@ function analyzeImportSource(kaynak, mode) {
           id: b.id,
           propertyId: b.propertyId || (appData.villas && appData.villas[b.villa] && appData.villas[b.villa].id) || null,
           checkIn: b.checkIn, checkOut: b.checkOut, status: b.status, guest: b.guest,
-          gross: b.gross, code: b.bookingCode || b.code || ''
+          gross: b.gross, code: b.bookingCode || b.code || '', fx: ledgerFxOf(b)
         }))
       });
     }
@@ -8405,8 +8409,9 @@ function renderIcalImportPreview(r, ui) {
     tbody.innerHTML = '';
     const renk = { NEW: '', UNCLEAR: 'rgba(255, 159, 10,0.10)', CHANGED: 'rgba(255, 69, 58,0.10)' };
     const odeme = x => {
-      const parca = (x.payments || []).map(p => `${tl(p.amount)} alındı`);
-      if (x.due) parca.push(`${tl(x.due)} alınacak`);
+      const birim = x.fx ? ' ' + takvim.FX_SYMBOL[x.fx.currency] : '';
+      const parca = (x.payments || []).map(p => `${tl(p.amount)}${birim} alındı`);
+      if (x.due) parca.push(`${tl(x.due)}${birim} alınacak`);
       return parca.join(', ') || '—';
     };
     const SINIR = { NEW: 200, UNCLEAR: 200, CHANGED: 200, EXISTING: 30, CANCELLED_IN_LEDGER: 30, BULK_COVERED: 30, DISMISSED: 30 };
@@ -8421,7 +8426,7 @@ function renderIcalImportPreview(r, ui) {
         if (renk[k]) tr.style.background = renk[k];
         const neden = k === 'NEW' ? (x.note || '') : (x.reason || '');
         tr.innerHTML = [k === 'NEW' ? '✓' : k === 'UNCLEAR' ? '?' : '⊘', x.villa, x.guest || '—',
-          `${x.checkIn || '—'} → ${x.checkOut || '—'}`, x.gross === null || x.gross === undefined ? '—' : tl(x.gross),
+          `${x.checkIn || '—'} → ${x.checkOut || '—'}`, x.grossText || (x.gross === null || x.gross === undefined ? '—' : tl(x.gross)),
           odeme(x), neden].map(c => '<td>' + escapeHtml(String(c)) + '</td>').join('');
         if (x.note) tr.title = x.note;
         tbody.appendChild(tr);
@@ -8494,7 +8499,8 @@ async function writeIcalImportPayments(tenantId, batchId, bagKuruldu, yazilacakl
   const yazilan = [];
   const hatali = [];
   const payloadOf = s => ({ id: createImportRowId(), tenant_id: tenantId, booking_id: s.booking_id, paid_on: s.paid_on,
-    amount: s.amount, kind: s.kind, method: s.method, note: s.note });
+    amount: s.amount, kind: s.kind, method: s.method, note: s.note,
+    ...(s.currency ? { currency: s.currency, original_amount: s.original_amount, fx_rate: s.fx_rate } : {}) });
   // 100'lük parçalar; parça düşerse satır satır (kapanmış ay gibi tek satırın
   // hatası diğerlerini durdurmasın).
   for (let i = 0; i < satirlar.length; i += 100) {
@@ -8800,7 +8806,7 @@ let calendarSyncState = { tenantId: null, loaded: false, missing: false, feeds: 
 
 // Modul acilista yuklenmez (acilis JS butcesi, L-163): esitleme ya da Ayarlar'daki
 // bolum ilk calistiginda istenir.
-const CALENDAR_SYNC_URL = 'core/calendar_sync.js?v=025b0c4c';
+const CALENDAR_SYNC_URL = 'core/calendar_sync.js?v=f3227d10';
 let calendarSyncLoading = null;
 function loadCalendarSyncModule() {
   if (getCalendarSync()) return Promise.resolve(true);
@@ -8857,7 +8863,25 @@ async function loadCalendarFeeds() {
   st.missing = false;
   st.loaded = true;
   st.feeds = data || [];
+  const ical = getIcalImport();
+  if (ical) await loadIcalFxRates(ical.currenciesIn(st.feeds.map(f => f.ics_text || '').join('\n')));
   return true;
+}
+
+/** Takvimdeki dovizli tutarlar bugunun TCMB kuruyla cevrilir (rezervasyon formuyla ayni kural). */
+function icalFxRate(currency) {
+  const today = getTodayStr();
+  const r = tcmbRateCache.get(currency + '|' + today);
+  return r ? { rate: r.rate, date: today } : null;
+}
+async function loadIcalFxRates(currencies) {
+  const list = await Promise.all((currencies || []).map(c => lookupTcmbRate(c, getTodayStr())));
+  return list.some(Boolean);
+}
+/** Defterdeki dovizli rezervasyonun doviz tutari; TL kayitta null. */
+function ledgerFxOf(b) {
+  const fx = typeof BookingFx !== 'undefined' ? BookingFx.bookingFxOf(b) : null;
+  return fx && fx.input ? { currency: fx.currency, gross: Number(fx.input.amount) } : null;
 }
 
 /** Takvimleri ice aktarma kaynagina cevirir, dogrular ve "Kontrol et" listesini kurar. */
@@ -9050,7 +9074,7 @@ function renderCalendarFeedSettings() {
   const reviewList = st.conflicts.concat(st.pending, st.review);
   const reviewRows = reviewList.map(item => {
     const open = item.bookingId ? `<button type="button" class="btn btn-secondary btn-sm" data-onclick="openBookingDetailsPanel(decodeURIComponent('${encodeActionArg(item.bookingId)}'))">Rezervasyonu aç</button> ` : '';
-    const gross = item.gross === null || item.gross === undefined || !Number.isFinite(Number(item.gross)) ? '—' : `₺${Number(item.gross).toLocaleString('tr-TR', { maximumFractionDigits: 2 })}`;
+    const gross = item.grossText ? item.grossText : item.gross === null || item.gross === undefined || !Number.isFinite(Number(item.gross)) ? '—' : `₺${Number(item.gross).toLocaleString('tr-TR', { maximumFractionDigits: 2 })}`;
     return `<tr><td>${escapeHtml(calendarReviewKindLabel(item.kind))}</td><td>${escapeHtml(item.villa || '—')}</td><td>${escapeHtml(item.guest || '—')}</td>
       <td>${escapeHtml(`${item.checkIn || '—'} → ${item.checkOut || '—'}`)}</td><td>${escapeHtml(gross)}</td><td>${escapeHtml(item.reason || '')}</td>
       <td style="text-align:right; white-space:nowrap;">${open}${item.feedId ? `<button type="button" class="btn btn-secondary btn-sm" data-onclick="dismissCalendarReview(decodeURIComponent('${encodeActionArg(item.feedId)}'), decodeURIComponent('${encodeActionArg(item.key)}'))">Yoksay</button>` : ''}</td></tr>`;
