@@ -67,7 +67,16 @@
     return (feeds || []).filter(f => f && f.is_active !== false && f.ics_text && f.last_status !== 'ERROR');
   }
 
+  /** Dovizli kayit doviz tutariyla anahtarlanir: gunluk kur degisince "Yoksay" bozulmaz. */
+  function isDismissed(set, item) {
+    if (!set) return false;
+    if (set.has(reviewKey(item))) return true;
+    // Doviz destegi oncesi yoksayilan kayit (U:…:957.14) yeniden sorulmaz.
+    return !!(item.fx && set.has(`U:${item.code || ''}:${item.checkIn || ''}:${item.checkOut || ''}:${item.fx.gross === null ? '' : item.fx.gross}`));
+  }
+
   function reviewKey(item) {
+    if (item.fx) item = Object.assign({}, item, { gross: item.fx.gross === null ? null : item.fx.gross + item.fx.currency });
     if (item.kind === 'REMOVED') return `R:${item.code}:${item.checkIn}:${item.checkOut}`;
     if (item.kind === 'CONFLICT') return `X:${item.pair}`;
     return `${item.kind === 'CHANGED' ? 'C' : item.kind === 'NEW' ? 'N' : 'U'}:${item.code || ''}:${item.checkIn || ''}:${item.checkOut || ''}:${item.gross === null || item.gross === undefined ? '' : item.gross}`;
@@ -91,7 +100,7 @@
     const push = item => {
       item.key = reviewKey(item);
       const d = dismissed.get(item.feedId);
-      if (d && d.has(item.key)) return;
+      if (isDismissed(d, item)) return;
       out.push(item);
     };
     ['NEW', 'CHANGED', 'UNCLEAR'].forEach(kind => {
@@ -99,7 +108,7 @@
         const raw = rowsByNum && rowsByNum.get(x.rowNum);
         push({
           kind, feedId: feedOf(x.rowNum), villa: x.villa, guest: x.guest, checkIn: x.checkIn, checkOut: x.checkOut,
-          gross: x.gross, reason: x.reason, bookingId: x.matchId || null, code: raw ? raw.Kod : ''
+          gross: x.gross, fx: x.fx, grossText: x.grossText, reason: x.reason, bookingId: x.matchId || null, code: raw ? raw.Kod : ''
         });
       });
     });
@@ -137,7 +146,7 @@
     g.NEW = g.NEW.filter(x => {
       const raw = rowsByNum.get(x.rowNum);
       const d = raw && raw.__ical && dismissed.get(raw.__ical.feedId);
-      if (!d || !d.has(reviewKey({ kind: 'NEW', code: raw.Kod, checkIn: x.checkIn, checkOut: x.checkOut, gross: x.gross }))) return true;
+      if (!d || !isDismissed(d, { kind: 'NEW', code: raw.Kod, checkIn: x.checkIn, checkOut: x.checkOut, gross: x.gross, fx: x.fx })) return true;
       out.push(x);
       return false;
     });
@@ -220,7 +229,7 @@
     const parts = [];
     if (pending.length) {
       parts.push(`<p class="calendar-notice__title">Takvimde olup LexBnB'de olmayan ${pending.length} rezervasyon var. Ekleyelim mi?</p>
-        <ul>${pending.slice(0, LIMIT).map(x => `<li>${escapeHtml(x.villa)} · ${escapeHtml(x.guest || '—')} · ${escapeHtml(shortDate(x.checkIn))} – ${escapeHtml(shortDate(x.checkOut))}${Number(x.gross) > 0 ? ' · ' + escapeHtml(Number(x.gross).toLocaleString('tr-TR', { maximumFractionDigits: 2 })) + ' TL' : ''}</li>`).join('')}${more(pending.length)}</ul>
+        <ul>${pending.slice(0, LIMIT).map(x => `<li>${escapeHtml(x.villa)} · ${escapeHtml(x.guest || '—')} · ${escapeHtml(shortDate(x.checkIn))} – ${escapeHtml(shortDate(x.checkOut))}${x.grossText ? ' · ' + escapeHtml(x.grossText) : Number(x.gross) > 0 ? ' · ' + escapeHtml(Number(x.gross).toLocaleString('tr-TR', { maximumFractionDigits: 2 })) + ' TL' : ''}</li>`).join('')}${more(pending.length)}</ul>
         <button type="button" class="btn btn-primary btn-sm" data-onclick="previewCalendarFeeds()">Listeyi gör ve ekle</button>`);
     }
     if (conflicts.length) {

@@ -197,13 +197,17 @@
   const NUM = '(\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)';
   // "24 Aralık'ta" bir tarihtir, tutar degil.
   const DAY_MONTH_RE = /(?<![\d.,])(?:[12]?\d|3[01])\s+(?:ocak|şubat|mart|nisan|may[ıi]s|haziran|temmuz|a[ğg]ustos|eyl[üu]l|ekim|kas[ıi]m|aral[ıi]k)(?:['’]?[a-zçğıöşü]*)/giu;
-  const AMOUNT_RE = new RegExp(`(₺|€|\\$|£)?\\s*${NUM}\\s*(bin|k(?![a-zçğıöşü]))?\\s*(tl|try|₺|€|eur|euro|usd|\\$)?(?![\\d])`, 'giu');
+  // Para birimi tutarin onunde de arkasinda da yazilabilir: "EUR 957,14", "957,14 euro", "£500".
+  const FX_WORD = '(?:euro?|avro|usd|dolar|gbp|sterlin)(?![a-zçğıöşü])';
+  const AMOUNT_RE = new RegExp(`(₺|€|\\$|£|(?<![a-zçğıöşü])(?:(?:tl|try)(?![a-zçğıöşü])|${FX_WORD})\\s*:?)?\\s*${NUM}\\s*(bin|k(?![a-zçğıöşü]))?\\s*(tl|try|₺|€|£|\\$|${FX_WORD})?(?![\\d])`, 'giu');
+  const FX_ANY_RE = new RegExp(`[€£$]|(?<![a-zçğıöşü])${FX_WORD}`, 'iu');
+  const FX_SYMBOL = { EUR: '€', USD: '$', GBP: '£' };
 
   function currencyOf(sym, unit) {
-    const u = String(unit || sym || '').toLocaleLowerCase('tr-TR');
-    if (u === '€' || u === 'eur' || u === 'euro') return 'EUR';
-    if (u === '$' || u === 'usd') return 'USD';
-    if (u === '£') return 'GBP';
+    const u = String(unit || sym || '').toLocaleLowerCase('tr-TR').replace(/[\s:]/g, '');
+    if (/^(€|euro?|avro)$/.test(u)) return 'EUR';
+    if (/^(\$|usd|dolar)$/.test(u)) return 'USD';
+    if (/^(£|gbp|sterlin)$/.test(u)) return 'GBP';
     return u ? 'TRY' : null;
   }
 
@@ -217,7 +221,9 @@
       if (v === null) continue;
       const mult = m[3] ? m[3].toLocaleLowerCase('tr-TR') : '';
       if (mult) v = Math.round(v * 1000 * 100) / 100;
-      out.push({ value: v, small: !mult && v < 1000, currency: currencyOf(m[1], m[4]), index: m.index, end: m.index + m[0].length });
+      const currency = currencyOf(m[1], m[4]);
+      // 1000 alti tutar yalniz TL'de suphelidir; 957 € olagandir.
+      out.push({ value: v, small: !mult && v < 1000 && !FX_SYMBOL[currency], currency, index: m.index, end: m.index + m[0].length });
     }
     return out;
   }
@@ -257,13 +263,13 @@
     let gross = null, net = null;
     const payments = [];
     let due = 0, dueSeen = false;
-    const used = new Set();
+    const used = new Set(), labelled = new Set();
 
     amounts.forEach((a, i) => {
       const b = before(a), n = after(a);
-      if (/(br[üu]t|fatura|ets [öo]deme)\s*[:=]?\s*$/.test(b)) { gross = a.value; used.add(i); return; }
-      if (/(net|bize gelen|bize gelecek)\s*[:=]?\s*$/.test(b)) { net = a.value; used.add(i); return; }
-      if (/^\s*(try\s*)?bize gelecek/.test(n)) { net = a.value; used.add(i); return; }
+      if (/(br[üu]t|fatura|ets [öo]deme)\s*[:=]?\s*$/.test(b)) { gross = a.value; used.add(i); labelled.add(i); return; }
+      if (/(net|bize gelen|bize gelecek)\s*[:=]?\s*$/.test(b)) { net = a.value; used.add(i); labelled.add(i); return; }
+      if (/^\s*(try\s*)?bize gelecek/.test(n)) { net = a.value; used.add(i); labelled.add(i); return; }
       // "X alındı", "X kapora alındı", "X peşin alındı", "X kart geçildi", "X'ye alındı", "X ön ödeme"
       const recv = /^[^0-9]{0,25}?(al[ıi]nd[ıi]|ge[çc]ildi|[öo]n [öo]deme|kapora)/.exec(n);
       const todo = /^[^0-9]{0,30}?(al[ıi]nacak|ge[çc]ilecek|giri[şs]te|kap[ıi]da)/.exec(n);
@@ -279,8 +285,13 @@
 
     const currencies = new Set(amounts.map(a => a.currency).filter(c => c && c !== 'TRY'));
     const currency = currencies.size ? [...currencies][0] : 'TRY';
-    const mixed = currencies.size > 0 && amounts.some(a => !a.currency || a.currency === 'TRY');
-    if (currency !== 'TRY') issues.push(mixed ? 'TL ve döviz karışık yazılmış.' : `Tutar ${currency}; kur gerekir.`);
+    // Birimi yazilmamis tutar dovize ancak "brüt: 957,14 net: 813,57 EUR" gibi, diger
+    // etiketli tutar dovizse baglanir. Kalan her durumda TL mi doviz mi oldugu sorulur.
+    const labelledFx = amounts.some((a, i) => labelled.has(i) && a.currency === currency);
+    const mixed = currencies.size > 0 && (currencies.size > 1 || amounts.some((a, i) => a.currency === 'TRY'
+      || (!a.currency && used.has(i) && !(labelled.has(i) && labelledFx))));
+    if (mixed) issues.push(currencies.size > 1 ? 'Birden çok döviz yazılmış.' : 'TL ve döviz karışık yazılmış; her tutarın yanına para birimini yazın.');
+    else if (!currencies.size && FX_ANY_RE.test(text) && !amounts.some(a => a.currency === 'TRY')) issues.push('Döviz yazıyor ama hangi tutara ait olduğu anlaşılmadı.');
     if (/\biptal\b/.test(low)) issues.push('Notta "iptal" yazıyor.');
 
     let channelHint = '';
@@ -309,7 +320,7 @@
     // Odeme sekli yazmiyorsa "Yöntem belirtilmedi" (kullanici karari 18.12.2026); belirsiz sayilmaz.
     if (/bor[çc] yok/.test(low) && due > 0) issues.push('"Borç yok" yazıyor ama alınacak tutar var.');
 
-    return { gross, net, currency, channelHint, channel: catalogChannel, payments, due: dueSeen ? due : null, issues };
+    return { gross, net, currency, mixed, channelHint, channel: catalogChannel, payments, due: dueSeen ? due : null, issues };
   }
 
   /** Misafir adi: ilk tutar/anahtar kelimeden onceki kisim; " - " ile bolunmus basliklarda kanal olmayan parca. */
@@ -321,7 +332,7 @@
       const name = parts.find(nonChannel);
       if (name) s = name;
     }
-    const cut = s.search(/(₺|€|\d|br[üu]t(?![a-zçğıöşü])|net\s*:|fatura|bize gel)/i);
+    const cut = s.search(/(₺|€|£|\$|\d|(?<![a-zçğıöşü])(?:euro?|avro|usd|dolar|gbp|sterlin)(?![a-zçğıöşü])|br[üu]t(?![a-zçğıöşü])|net\s*:|fatura|bize gel)/i);
     if (cut >= 0) s = s.slice(0, cut);
     CHANNEL_WORDS.forEach(c => { s = s.replace(c.re, ' '); });
     if (channelName) s = s.replace(new RegExp(channelName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), ' ');
@@ -346,6 +357,8 @@
       const note = parseNote(ev, options.channels);
       const commission = note.gross !== null && note.net !== null ? Math.round((note.gross - note.net) * 100) / 100 : null;
       const issues = note.issues.slice();
+      const isFx = note.currency !== 'TRY';
+      const fx = isFx && !note.mixed ? { currency: note.currency, gross: note.gross, commission } : null;
       if (checkIn && checkOut && checkOut <= checkIn) issues.push('Takvimde tek gün; çıkış günü girişle aynı.');
       const guest = guestFromSummary(ev.summary, note.channel);
       if (!guest) issues.push('Misafir adı anlaşılmadı.');
@@ -354,16 +367,58 @@
         'Misafir Adı': guest,
         'Giriş Tarihi': checkIn || '',
         'Çıkış Tarihi': checkOut || '',
-        'Brüt Tutar (TL)': note.gross === null ? '' : String(note.gross),
+        'Brüt Tutar (TL)': note.gross === null || isFx ? '' : String(note.gross),
         Kanal: note.channel || note.channelHint,
-        'OTA Komisyonu (TL)': commission === null ? '' : String(commission),
+        'OTA Komisyonu (TL)': commission === null || isFx ? '' : String(commission),
         Durum: '',
         Kod: ev.uid ? bookingCodeFor(ev.uid) : '',
         Not: [ev.summary, ev.description].filter(Boolean).join('\n'),
-        __ical: { uid: ev.uid, net: note.net, currency: note.currency, payments: note.payments, due: note.due, issues }
+        __ical: { uid: ev.uid, net: note.net, currency: note.currency, payments: note.payments, due: note.due, issues, fx }
       });
     });
     return { kind: 'ICS', calendarName: cal.calendarName, headers: HEADERS.slice(), rows, skipped };
+  }
+
+  /** Metinde gecen dovizler; kur yalniz bunlar icin istenir. */
+  function currenciesIn(text) {
+    const s = String(text || '');
+    return [['EUR', /€|euro?(?![a-z])|avro/i], ['USD', /\$|usd|dolar/i], ['GBP', /£|gbp|sterlin/i]].filter(x => x[1].test(s)).map(x => x[0]);
+  }
+
+  const cents = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
+  /**
+   * Dovizli satirlarin TL karsiligi (kullanici 28.12.2026). rateOf(doviz) -> { rate, date } | null.
+   * Kur yoksa tutar bos kalir ve satir nedeniyle belirsizdir (kur uydurulmaz). Tekrar cagrilabilir.
+   */
+  function applyFx(source, rateOf) {
+    ((source && source.rows) || []).forEach(raw => {
+      const fx = raw.__ical && raw.__ical.fx;
+      if (!fx) return;
+      const r = rateOf(fx.currency);
+      fx.rate = r && Number(r.rate) > 0 ? Number(r.rate) : null;
+      fx.rateDate = fx.rate ? r.date : null;
+      const tl = n => (n === null || !fx.rate ? '' : String(cents(n * fx.rate)));
+      raw['Brüt Tutar (TL)'] = tl(fx.gross);
+      raw['OTA Komisyonu (TL)'] = tl(fx.commission);
+    });
+    return source;
+  }
+
+  function grossTextOf(fx) {
+    if (!fx || fx.gross === null) return '';
+    const n = (v, d) => Number(v).toLocaleString('tr-TR', { maximumFractionDigits: d });
+    const own = `${n(fx.gross, 2)} ${FX_SYMBOL[fx.currency]}`;
+    return fx.rate ? `${own} = ${n(cents(fx.gross * fx.rate), 2)} TL (kur ${n(fx.rate, 4)})` : own;
+  }
+
+  /** Rezervasyon formunun dovizli kaydiyla ayni girdi (save_booking_finance; financial_details.input.fx). */
+  function fxFinanceInput(v, fx) {
+    const own = { amount: fx.gross, cleanFee: 0, discount: 0, commission: fx.commission || 0, paymentCommission: 0, cleanCost: null,
+      checkIn: v.checkIn, checkOut: v.checkOut, invoiceDate: '', nights: v.nights, tax: { enabled: false }, extras: [],
+      commissionMode: 'amount', commissionRate: '', commissionBasis: 'gross', entryMode: 'GROSS' };
+    return Object.assign({}, own, { amount: v.gross, commission: v.otaCommission,
+      fx: { currency: fx.currency, rate: fx.rate, rateDate: fx.rateDate, due: cents(own.amount - own.commission), input: own } });
   }
 
   /** Birden cok takvim dosyasi (her villa ayri takvim) tek onizlemede. */
@@ -432,6 +487,7 @@
       gross: Number(b.gross !== undefined ? b.gross : b.gross_amount),
       code: b.code || b.booking_code || '',
       guest: b.guest || b.guest_name || '',
+      fx: b.fx || null,
       raw: b
     }));
     const code = item.uid ? bookingCodeFor(item.uid) : '';
@@ -440,7 +496,10 @@
 
     const byCode = code && list.find(b => b.code === code);
     if (byCode) {
-      const amountDiffers = item.gross !== null && item.gross !== undefined && Math.abs(byCode.gross - item.gross) >= 1; // kurus farki degisiklik sayilmaz
+      // Dovizli kayit doviz tutariyla karsilastirilir: kur her gun degisir, rezervasyon degismez.
+      const amountDiffers = item.fx
+        ? !!byCode.fx && item.fx.gross !== null && (byCode.fx.currency !== item.fx.currency || Math.abs(byCode.fx.gross - item.fx.gross) >= 0.5)
+        : item.gross !== null && item.gross !== undefined && Math.abs(byCode.gross - item.gross) >= 1; // kurus farki degisiklik sayilmaz
       if (byCode.propertyId === item.propertyId && same(byCode) && !amountDiffers) return { group: 'EXISTING', match: byCode.raw, reason: 'Bu takvim etkinliği daha önce aktarıldı.' };
       return { group: 'CHANGED', match: byCode.raw, reason: `Takvimde değişmiş; LexBnB'deki kayıt: ${describe(byCode)}.` };
     }
@@ -506,9 +565,11 @@
       const gross = raw['Brüt Tutar (TL)'] === '' ? null : Number(raw['Brüt Tutar (TL)']);
       const checkIn = raw['Giriş Tarihi'] || null, checkOut = raw['Çıkış Tarihi'] || null;
       const issues = (meta.issues || []).slice();
+      const fx = meta.fx || null;
+      if (fx && fx.gross !== null && !fx.rate) issues.push(`Tutar ${fx.currency}; Merkez Bankası kuru okunamadı. Biraz sonra yeniden deneyin ya da rezervasyonu formdan ekleyin.`);
       if (!prop) issues.unshift(`Takvim "${raw.Villa}" bir mülkle eşleşmedi.`);
       const c = prop
-        ? classify({ propertyId: prop.id, checkIn, checkOut, gross, uid: meta.uid, issues }, existing)
+        ? classify({ propertyId: prop.id, checkIn, checkOut, gross, uid: meta.uid, issues, fx }, existing)
         : { group: 'UNCLEAR', reason: issues.join(' ') };
       let group = c.group, reason = c.reason;
       if (group === 'NEW' && (!v || errs.has(rowNum))) {
@@ -520,10 +581,13 @@
         v.icalSkip = group !== 'NEW';
         v.icalPayments = meta.payments || [];
         v.icalDue = meta.due;
+        v.icalFx = fx;
+        if (fx && group === 'NEW') v.financeInput = fxFinanceInput(v, fx);
       }
       groups[group].push({
         rowNum, villa: raw.Villa, guest: raw['Misafir Adı'], checkIn, checkOut, gross,
         channel: raw.Kanal, note: raw.Not, reason, payments: meta.payments || [], due: meta.due,
+        fx, grossText: grossTextOf(fx),
         matchId: c.match ? (c.match.id || null) : null
       });
     });
@@ -547,12 +611,15 @@
       if (!v || v.icalSkip || !w.id) return;
       const paidOn = today && v.checkIn > today ? today : v.checkIn;
       (v.icalPayments || [])
-        .filter(p => p && Number(p.amount) > 0 && (!p.currency || p.currency === 'TRY'))
+        .filter(p => p && Number(p.amount) > 0 && (!p.currency || p.currency === 'TRY' || (v.icalFx && v.icalFx.rate && p.currency === v.icalFx.currency)))
         .forEach((p, i) => out.push({
           rowNum: w.rowNum,
           booking_id: w.id,
           paid_on: paidOn,
-          amount: Math.round(Number(p.amount) * 100) / 100,
+          // Dovizli odeme rezervasyon kuruyla yazilir: notta odeme gunu yok, kur farki uydurulmaz.
+          ...(FX_SYMBOL[p.currency]
+            ? { amount: cents(cents(p.amount) * v.icalFx.rate), currency: p.currency, original_amount: cents(p.amount), fx_rate: v.icalFx.rate }
+            : { amount: Math.round(Number(p.amount) * 100) / 100 }),
           kind: i === 0 ? 'DEPOSIT' : 'INTERIM',
           method: p.method || null,
           note: 'Takvimden aktarıldı'
@@ -561,7 +628,7 @@
     return out;
   }
 
-  const api = { paymentRowsFor, mergeSources, groupImport, resolveProperty, GROUP_ORDER, GROUP_LABEL, classify, bookingCodeFor, monthsOfStay, isIcs, parseIcs, stayDates, parseMoney, parseNote, guestFromSummary, findChannel, toImportSource, HEADERS };
+  const api = { currenciesIn, applyFx, FX_SYMBOL, paymentRowsFor, mergeSources, groupImport, resolveProperty, GROUP_ORDER, GROUP_LABEL, classify, bookingCodeFor, monthsOfStay, isIcs, parseIcs, stayDates, parseMoney, parseNote, guestFromSummary, findChannel, toImportSource, HEADERS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.IcalBookingImport = api;
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null));

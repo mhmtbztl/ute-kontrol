@@ -16,6 +16,8 @@ const check = (c, n, d) => c ? (passed++, console.log(`[PASS] ${n}`)) : (failed+
 const must = (r, w) => { if (r.error) throw new Error(`${w}: ${r.error.code || ''} ${r.error.message}`); return r.data; };
 const hata = e => e ? `${e.code || ''} ${e.message || ''}`.trim() : '';
 
+const ONAY = 'AKTARIMI GERI AL';
+
 async function user(label, s) {
   const email = `p133_${label}_${s}@lexbnb-e2e.test`, password = 'P133!' + s;
   const d = must(await admin.auth.admin.createUser({ email, password, email_confirm: true }), label);
@@ -86,6 +88,28 @@ async function run() {
     // 12. Kayit defteri
     const mig = must(await admin.from('schema_migrations').select('version').in('version', [133, 135]), 'mig');
     check(mig.length === 2, '12. schema_migrations 133 ve 135 kayitlari var', JSON.stringify(mig));
+
+    // 13-15. Takvimden dovizli aktarim (28.12.2026): istemcinin urettigi girdi yazilir ve geri alinir.
+    const I = require('./ical_booking_import.js'), E = require('./finance_import_engine.js');
+    const ics = ['BEGIN:VCALENDAR', 'X-WR-CALNAME:P133 Villa', 'BEGIN:VEVENT', 'UID:fx' + s, 'DTSTART;VALUE=DATE:20320107', 'DTEND;VALUE=DATE:20320110', 'SUMMARY:Takvim Misafiri brüt: 957,14 net: 813,57 EUR 200 EUR alındı', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+    const props = [{ id: prop.id, name: prop.name, slug: prop.slug, key: prop.slug }];
+    const src = I.applyFx(I.toImportSource(ics, { channels: [], properties: props }), () => ({ rate: 50.1234, date: '2031-12-28' }));
+    const sonuc = I.groupImport(E.validateBookingRows(src.rows, E.autoDetectColumnMap(src.headers, 'BOOKINGS'), { paxOptional: true, properties: props, existingBookings: [], channels: [] }), src, { properties: props, existingBookings: [] });
+    const v = sonuc.validatedRows[0];
+    r = await own.rpc('save_booking_finance', { p_booking: { ...booking, booking_code: v.code, guest_name: v.guest }, p_input: v.financeInput });
+    const tb = r.data || {};
+    const tfx = tb.financial_details && tb.financial_details.input.fx;
+    check(!r.error && Number(tb.gross_amount) === 47975.11 && Number(tb.ota_commission) === v.otaCommission && tb.booking_code === v.code && tfx && Number(tfx.input.amount) === 957.14,
+      '13. Takvimden gelen euro rezervasyon TL karsiligi, takvim kodu ve doviz girdisiyle yazilir', hata(r.error) || JSON.stringify(tb));
+    const { rowNum, ...odemeSatiri } = I.paymentRowsFor(sonuc.validatedRows, [{ rowNum: v.rowNum, id: tb.id }], '2031-12-28')[0];
+    const oid = crypto.randomUUID();
+    r = await own.from('booking_payments').insert({ ...odemeSatiri, id: oid, tenant_id: A });
+    check(!r.error, '14. Notta alinan euro tahsilat olarak yazilir', hata(r.error));
+    const parti = must(await own.from('finance_import_batches').insert({ tenant_id: A, file_hash: 'p133' + s, filename: 'takvim', row_count: 1, imported_amount: v.gross }).select('id').single(), 'parti');
+    must(await own.from('finance_import_batch_rows').insert([{ tenant_id: A, batch_id: parti.id, booking_id: tb.id, source_row_num: 2 }, { tenant_id: A, batch_id: parti.id, booking_payment_id: oid, source_row_num: 2 }]), 'bag');
+    r = await own.rpc('undo_finance_import', { p_tenant_id: A, p_batch_id: parti.id, p_confirm: ONAY });
+    const kalan = must(await own.from('bookings').select('id').eq('id', tb.id), 'kalan');
+    check(!r.error && r.data.deleted_bookings === 1 && kalan.length === 0, '15. Aktarim tahsilatiyla birlikte geri alinir', hata(r.error) || JSON.stringify(r.data));
   } catch (e) {
     failed++; console.error('[FAIL] Beklenmeyen hata\n       ' + (e.stack || e.message));
   } finally {
